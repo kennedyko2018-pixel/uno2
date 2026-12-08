@@ -10,9 +10,9 @@ export type ClassicCardValue =
   | 'wild4';
 
 export type KunoExclusiveValue =
-  | 'wild_sniper'   // +4 Direcionado: escolhe qualquer jogador
-  | 'k_shield'      // Escudo/Reflexo: devolve +2, +4 ou Bloqueio
-  | 'mass_discard'; // Descarte em Massa: descarta todas da mesma cor
+  | 'wild_sniper'
+  | 'k_shield'
+  | 'mass_discard';
 
 export type CardValue = ClassicCardValue | KunoExclusiveValue;
 
@@ -63,7 +63,7 @@ export type TableTheme = 'kpixel_studio' | 'classic_pub' | 'neon_arena';
 export interface GameRules {
   preset: RulePreset;
   enableKunoCards: boolean;
-  enableSameNumberCombo: boolean; // Jogar várias cartas do mesmo número juntas
+  enableSameNumberCombo: boolean; // Jogar múltiplas cartas do mesmo número ou símbolo
   enableNineRule: boolean;        // Botão aleatório no 9: último come +1 por cada 9
   stacking: boolean;
   sevenZero: boolean;
@@ -79,7 +79,6 @@ export type GamePhase =
   | 'playing'
   | 'choosing_color'
   | 'choosing_target'
-  | 'choosing_combo'
   | 'nine_challenge'
   | 'animating'
   | 'round_over';
@@ -97,9 +96,9 @@ export interface FlyingCardAnimation {
 
 export interface NineChallengeState {
   id: string;
-  nineCount: number; // Quantidade de 9 jogados (cartas que o último vai comer)
-  posX: number;      // Posição horizontal aleatória (%)
-  posY: number;      // Posição vertical aleatória (%)
+  nineCount: number;
+  posX: number;
+  posY: number;
   pressedPlayerIds: string[];
   loserId: string | null;
   nextTurnIndexAfter: number;
@@ -121,8 +120,8 @@ export interface GameStateSnapshot {
   discardPile: Card[];
   activeColor: CardColor;
   pendingDrawCount: number;
-  pendingWildCard: Card | null;
-  pendingComboCard: Card | null;
+  selectedCardIds: string[];
+  pendingWildCards: Card[] | null;
   pendingTargetCards: Card[] | null;
   pendingTargetAction: 'swap_hand' | 'sniper_draw4' | null;
   nineChallenge: NineChallengeState | null;
