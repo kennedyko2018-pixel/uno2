@@ -1,1 +1,228 @@
+'use client';
 
+import React from 'react';
+import { Volume2, VolumeX, Settings, LogOut, AlertTriangle, RotateCcw } from 'lucide-react';
+import { useGameStore } from '@/store/useGameStore';
+import { useSettingsStore } from '@/store/useSettingsStore';
+import { CardColor } from '@/types/game';
+import { soundFX } from '@/lib/audio';
+
+interface InGameHUDProps {
+  onOpenSettings: () => void;
+}
+
+const COLOR_BADGE: Record<CardColor, { label: string; bg: string }> = {
+  red: { label: 'Vermelho', bg: 'bg-red-600' },
+  blue: { label: 'Azul', bg: 'bg-blue-600' },
+  green: { label: 'Verde', bg: 'bg-emerald-600' },
+  yellow: { label: 'Amarelo', bg: 'bg-amber-500' },
+};
+
+export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
+  const {
+    phase,
+    players,
+    currentTurnIndex,
+    activeColor,
+    pendingDrawCount,
+    pendingTargetAction,
+    actionLog,
+    winnerId,
+    confirmWildColor,
+    confirmTargetPlayer,
+    callKuno,
+    catchUnprotectedKuno,
+    returnToMenu,
+  } = useGameStore();
+
+  const { audio, toggleMute } = useSettingsStore();
+
+  if (phase === 'menu') return null;
+
+  const localPlayer = players.find((p) => !p.isBot);
+  const currentPlayer = players[currentTurnIndex];
+  const isMyTurn = localPlayer && currentPlayer?.id === localPlayer.id;
+
+  const showKunoBtn =
+    localPlayer && localPlayer.hand.length <= 2 && !localPlayer.hasCalledKuno && phase === 'playing';
+
+  const unprotectedOpponent = players.find(
+    (p) => p.id !== localPlayer?.id && p.hand.length === 1 && !p.hasCalledKuno
+  );
+
+  const winner = players.find((p) => p.id === winnerId);
+
+  return (
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-6">
+      {/* Barra Superior */}
+      <div className="flex items-start justify-between gap-4">
+        {/* Status do Turno & Cor Ativa */}
+        <div className="kpixel-panel px-4 py-2.5 flex items-center gap-3 pointer-events-auto">
+          <div className={`w-4 h-4 rounded-full ${COLOR_BADGE[activeColor].bg} shadow-md`} />
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display">
+              {isMyTurn ? 'SUA VEZ' : `VEZ DE ${currentPlayer?.name ?? ''}`}
+            </div>
+            <div className="font-display font-bold text-sm">
+              Cor Ativa: {COLOR_BADGE[activeColor].label}
+            </div>
+          </div>
+          {pendingDrawCount > 0 && (
+            <div className="ml-2 px-2.5 py-1 rounded-xl bg-red-600 text-white font-display font-bold text-xs animate-pulse">
+              ACUMULADO +{pendingDrawCount}
+            </div>
+          )}
+        </div>
+
+        {/* Controles Rápidos */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={toggleMute}
+            className="p-2.5 rounded-xl kpixel-panel hover:border-kpixel-orange transition-colors"
+            title="Silenciar"
+          >
+            {audio.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={onOpenSettings}
+            className="p-2.5 rounded-xl kpixel-panel hover:border-kpixel-orange transition-colors"
+            title="Configurações"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              soundFX.play('click');
+              returnToMenu();
+            }}
+            className="p-2.5 rounded-xl kpixel-panel hover:border-red-500 text-zinc-300 hover:text-red-400 transition-colors"
+            title="Sair para o Menu"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Log Visual Discreto (Esquerda) & Botão K-UNO (Direita) */}
+      <div className="flex items-end justify-between">
+        <div className="hidden md:flex flex-col gap-1.5 max-w-xs">
+          {actionLog.slice(0, 4).map((entry) => (
+            <div
+              key={entry.id}
+              className="px-3 py-1.5 rounded-xl bg-kpixel-bg/80 border border-white/5 text-xs text-zinc-300 backdrop-blur-sm"
+            >
+              {entry.message}
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-col items-end gap-2 pointer-events-auto mb-24 md:mb-6">
+          {unprotectedOpponent && localPlayer && (
+            <button
+              onClick={() => {
+                soundFX.play('special');
+                catchUnprotectedKuno(localPlayer.id, unprotectedOpponent.id);
+              }}
+              className="px-4 py-2.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-display font-bold text-xs flex items-center gap-2 shadow-lg animate-bounce"
+            >
+              <AlertTriangle className="w-4 h-4" /> DENUNCIAR {unprotectedOpponent.name} (+2)
+            </button>
+          )}
+
+          {showKunoBtn && localPlayer && (
+            <button
+              onClick={() => {
+                soundFX.play('kuno');
+                callKuno(localPlayer.id);
+              }}
+              className="px-7 py-4 rounded-3xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xl shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
+            >
+              K-UNO!
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Modal: Seletor de Cor (Coringa) */}
+      {phase === 'choosing_color' && (
+        <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+          <div className="kpixel-panel p-6 text-center space-y-4">
+            <h3 className="font-display font-bold text-lg">ESCOLHA A NOVA COR</h3>
+            <div className="grid grid-cols-2 gap-3">
+              {(['red', 'blue', 'green', 'yellow'] as CardColor[]).map((c) => (
+                <button
+                  key={c}
+                  onClick={() => {
+                    soundFX.play('special');
+                    confirmWildColor(c);
+                  }}
+                  className={`w-32 py-4 rounded-2xl ${COLOR_BADGE[c].bg} font-display font-bold text-white shadow-lg hover:scale-105 transition-transform`}
+                >
+                  {COLOR_BADGE[c].label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Seletor de Alvo (+4 Sniper ou Regra do 7) */}
+      {phase === 'choosing_target' && localPlayer && (
+        <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+          <div className="kpixel-panel p-6 text-center space-y-4 max-w-sm w-full">
+            <h3 className="font-display font-bold text-lg">
+              {pendingTargetAction === 'sniper_draw4'
+                ? 'ALVO DO +4 SNIPER'
+                : 'TROCAR DE MÃO COM QUEM?'}
+            </h3>
+            <div className="flex flex-col gap-2">
+              {players
+                .filter((p) => p.id !== localPlayer.id)
+                .map((op) => (
+                  <button
+                    key={op.id}
+                    onClick={() => {
+                      soundFX.play('special');
+                      confirmTargetPlayer(op.id);
+                    }}
+                    className="py-3 px-4 rounded-xl bg-kpixel-bg border border-kpixel-border hover:border-kpixel-orange flex justify-between items-center font-display font-bold text-sm"
+                  >
+                    <span>{op.name}</span>
+                    <span className="text-kpixel-orange">{op.hand.length} cartas</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tela de Fim de Partida */}
+      {phase === 'round_over' && winner && (
+        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-md flex items-center justify-center pointer-events-auto p-4">
+          <div className="kpixel-panel p-8 max-w-md w-full text-center space-y-5">
+            <div className="inline-block px-4 py-1 rounded-full bg-halftone-orange text-black font-display font-bold text-xs">
+              FIM DE PARTIDA
+            </div>
+            <h2 className="font-display font-bold text-4xl">
+              {winner.isBot ? `${winner.name} Venceu!` : 'VOCÊ VENCEU!'}
+            </h2>
+            <p className="text-zinc-400 text-sm">
+              {winner.isBot
+                ? 'Os bots levaram essa. Hora da revanche!'
+                : 'Vitória registrada nas suas estatísticas do K-Pixel Lab.'}
+            </p>
+            <button
+              onClick={() => {
+                soundFX.play('click');
+                returnToMenu();
+              }}
+              className="w-full py-3.5 rounded-2xl bg-halftone-orange text-black font-display font-bold text-base flex items-center justify-center gap-2 shadow-kpixel-glow"
+            >
+              <RotateCcw className="w-5 h-5" /> VOLTAR AO MENU
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
