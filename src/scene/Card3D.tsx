@@ -83,7 +83,6 @@ function getRoundedCardGeometry(): THREE.ExtrudeGeometry {
   }
   uv.needsUpdate = true;
 
-  // Grupo 0: Frente (+Z) | Grupo 1: Verso (-Z) | Grupo 2: Borda arredondada
   geom.clearGroups();
   const triCount = pos.count / 3;
   for (let t = 0; t < triCount; t++) {
@@ -121,20 +120,21 @@ export function Card3D({
   const materials = useMemo(() => {
     const isWildOrBack = faceDown || card?.color === 'wild';
 
+    // Destaque apenas na borda chanfrada para não alterar a cor real da carta
     const edgeMat = new THREE.MeshStandardMaterial({
-      color: isWildOrBack ? '#272730' : '#F1F5F9',
+      color: highlighted ? '#FF6B00' : isWildOrBack ? '#2E2E3A' : '#F8FAFC',
+      emissive: highlighted ? new THREE.Color('#FF6B00') : new THREE.Color('#000000'),
+      emissiveIntensity: highlighted ? 0.55 : 0,
       roughness: 0.35,
       metalness: 0.08,
     });
 
     const frontMat = new THREE.MeshPhysicalMaterial({
       map: frontTexture ?? backTexture,
-      roughness: 0.2,
+      roughness: 0.22,
       metalness: 0.04,
       clearcoat: 0.8,
       clearcoatRoughness: 0.14,
-      emissive: highlighted ? new THREE.Color('#FF6B00') : new THREE.Color('#000000'),
-      emissiveIntensity: highlighted ? 0.18 : 0,
     });
 
     const backMat = new THREE.MeshPhysicalMaterial({
