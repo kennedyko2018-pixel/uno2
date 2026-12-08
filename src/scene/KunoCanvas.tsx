@@ -2,7 +2,7 @@
 
 import React, { useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Lightformer, Sparkles } from '@react-three/drei';
+import { ContactShadows, Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -33,7 +33,7 @@ function CameraRig() {
 
     const basePos = new THREE.Vector3(0, 2.75, 4.65);
     if (dynamicCamera) {
-      basePos.x += Math.sin(t * 0.4) * 0.04;
+      basePos.x += Math.sin(t * 0.4) * 0.035;
       basePos.y += Math.cos(t * 0.5) * 0.02;
     }
 
@@ -42,7 +42,7 @@ function CameraRig() {
       basePos.y += (Math.random() - 0.5) * shake;
     }
 
-    camera.position.lerp(basePos, 0.12);
+    camera.position.lerp(basePos, 0.14);
     camera.lookAt(targetVec.current);
   });
 
@@ -57,37 +57,28 @@ export function KunoCanvas() {
   const graphics = useSettingsStore((s) => s.graphics);
 
   const dpr: [number, number] =
-    graphics.performanceMode || graphics.quality !== 'high' ? [1, 1] : [1, 1.5];
+    graphics.performanceMode || graphics.quality !== 'high' ? [1, 1] : [1, 1.25];
 
   return (
     <div className="fixed inset-0 z-0 bg-kpixel-bg">
       <Canvas
-        shadows={graphics.dynamicShadows}
+        shadows={false}
         dpr={dpr}
-        gl={{ antialias: graphics.quality !== 'low', powerPreference: 'high-performance' }}
-        camera={{ position: [0, 2.75, 4.65], fov: 48, near: 0.1, far: 45 }}
+        gl={{
+          antialias: graphics.quality !== 'low',
+          powerPreference: 'high-performance',
+          stencil: false,
+        }}
+        camera={{ position: [0, 2.75, 4.65], fov: 48, near: 0.1, far: 40 }}
       >
         <color attach="background" args={['#0A0A0C']} />
         <fog attach="fog" args={['#0A0A0C', 9, 22]} />
 
-        <ambientLight intensity={0.65} />
-        <spotLight
-          position={[0, 7.5, 1.5]}
-          angle={0.55}
-          penumbra={0.65}
-          intensity={2.4}
-          color="#FFF5EB"
-          castShadow={graphics.dynamicShadows}
-          shadow-mapSize={[512, 512]}
-        />
-        <pointLight position={[-4, 3, -3]} intensity={1.1} color="#FF6B00" />
-        <pointLight position={[4, 3, -3]} intensity={0.7} color="#3B82F6" />
-
-        {/* Reflexo de estúdio leve e 100% local (sem download de HDR) */}
-        <Environment resolution={64}>
-          <Lightformer form="rect" intensity={1.5} position={[0, 5, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[8, 8, 1]} />
-          <Lightformer form="rect" intensity={1.2} color="#FF6B00" position={[-5, 2, -2]} rotation={[0, Math.PI / 2, 0]} scale={[4, 2, 1]} />
-        </Environment>
+        {/* Iluminação de estúdio direta (custo zero de FBO/Shader extra) */}
+        <hemisphereLight args={['#FFF5EB', '#18181D', 0.95]} />
+        <directionalLight position={[2, 7, 3]} intensity={1.45} color="#FFF8F0" />
+        <pointLight position={[-4, 3, -3]} intensity={1.2} color="#FF6B00" distance={14} />
+        <pointLight position={[4, 3, -3]} intensity={0.8} color="#3B82F6" distance={14} />
 
         <Table3D />
 
@@ -106,7 +97,7 @@ export function KunoCanvas() {
 
         {winnerId && (
           <Sparkles
-            count={90}
+            count={70}
             scale={[6, 4, 6]}
             size={6}
             speed={0.8}
@@ -115,9 +106,17 @@ export function KunoCanvas() {
           />
         )}
 
-        {/* frames={1} calcula a sombra da mesa apenas 1x no início em vez de 60x por segundo */}
+        {/* Sombra calculada 1 única vez (frames={1}) */}
         {graphics.dynamicShadows && (
-          <ContactShadows frames={1} position={[0, 0.01, 0]} opacity={0.55} scale={12} blur={2} far={4} />
+          <ContactShadows
+            frames={1}
+            resolution={256}
+            position={[0, 0.01, 0]}
+            opacity={0.5}
+            scale={11}
+            blur={2}
+            far={4}
+          />
         )}
 
         <CameraRig />
