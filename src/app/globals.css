@@ -30,12 +30,12 @@
     background-size: 6px 6px;
   }
 
+  /* Superfície sólida de alta performance (sem blur pesado sobre WebGL) */
   .kpixel-panel {
-    background-color: rgba(24, 24, 29, 0.95);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(20, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 1.5rem;
-    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.75);
+    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.85);
     background-image: radial-gradient(rgba(0, 0, 0, 0.35) 1px, transparent 1px);
     background-size: 8px 8px;
   }
