@@ -20,7 +20,6 @@ export interface Card {
   id: string;
   color: WildColor;
   value: CardValue;
-  /** Rotação visual aleatória (em radianos) ao cair na pilha de descarte */
   discardRotation?: number;
 }
 
@@ -46,7 +45,7 @@ export interface AvatarConfig {
 export interface Player {
   id: string;
   name: string;
-  seatIndex: 0 | 1 | 2 | 3; // 0 é sempre o jogador local na câmera em 1ª pessoa
+  seatIndex: 0 | 1 | 2 | 3;
   isBot: boolean;
   difficulty?: BotDifficulty;
   personality?: BotPersonality;
@@ -55,7 +54,6 @@ export interface Player {
   hasCalledKuno: boolean;
   animationState: CharacterAnimationState;
   speechBubble?: string | null;
-  /** Memória da IA: cores que o jogador comprou recentemente */
   knownMissingColors?: CardColor[];
 }
 
@@ -65,24 +63,28 @@ export type TableTheme = 'kpixel_studio' | 'classic_pub' | 'neon_arena';
 export interface GameRules {
   preset: RulePreset;
   enableKunoCards: boolean;
-  stacking: boolean;          // Empilhar +2 em +2 e +4 em +4
-  sevenZero: boolean;         // 7 troca mão, 0 rotaciona mãos
-  drawUntilPlayable: boolean; // Comprar até achar jogável
-  maxDrawLimit: number;       // Limite para evitar loops infinitos (ex: 5)
-  jumpIn: boolean;            // Corte fora do turno com carta idêntica
-  manualKunoCall: boolean;    // Exige apertar botão K-UNO ao ficar com 1 carta
+  enableSameNumberCombo: boolean; // Jogar várias cartas do mesmo número juntas
+  enableNineRule: boolean;        // Botão aleatório no 9: último come +1 por cada 9
+  stacking: boolean;
+  sevenZero: boolean;
+  drawUntilPlayable: boolean;
+  maxDrawLimit: number;
+  jumpIn: boolean;
+  manualKunoCall: boolean;
 }
 
 export type GamePhase =
   | 'menu'
   | 'dealing'
   | 'playing'
-  | 'choosing_color'     // Jogador local escolhendo cor de Coringa
-  | 'choosing_target'    // Jogador local escolhendo alvo (7 ou Sniper +4)
-  | 'animating'          // Bloqueia inputs enquanto carta voa / efeito roda
+  | 'choosing_color'
+  | 'choosing_target'
+  | 'choosing_combo'
+  | 'nine_challenge'
+  | 'animating'
   | 'round_over';
 
-export type PlayDirection = 1 | -1; // 1 = Horário, -1 = Anti-horário
+export type PlayDirection = 1 | -1;
 
 export interface FlyingCardAnimation {
   id: string;
@@ -91,6 +93,16 @@ export interface FlyingCardAnimation {
   toSeat: number | 'discard';
   startedAt: number;
   durationMs: number;
+}
+
+export interface NineChallengeState {
+  id: string;
+  nineCount: number; // Quantidade de 9 jogados (cartas que o último vai comer)
+  posX: number;      // Posição horizontal aleatória (%)
+  posY: number;      // Posição vertical aleatória (%)
+  pressedPlayerIds: string[];
+  loserId: string | null;
+  nextTurnIndexAfter: number;
 }
 
 export interface ActionLogEntry {
@@ -108,9 +120,12 @@ export interface GameStateSnapshot {
   drawPile: Card[];
   discardPile: Card[];
   activeColor: CardColor;
-  pendingDrawCount: number; // Acúmulo de +2/+4 (Stacking)
+  pendingDrawCount: number;
   pendingWildCard: Card | null;
+  pendingComboCard: Card | null;
+  pendingTargetCards: Card[] | null;
   pendingTargetAction: 'swap_hand' | 'sniper_draw4' | null;
+  nineChallenge: NineChallengeState | null;
   lastActionBy: string | null;
   winnerId: string | null;
   rules: GameRules;
