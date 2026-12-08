@@ -1,17 +1,17 @@
 import * as THREE from 'three';
-import { CardColor, CardValue, WildColor } from '@/types/game';
+import { CardValue, WildColor } from '@/types/game';
 
 const COLOR_HEX: Record<WildColor, { base: string; dark: string; light: string }> = {
-  red: { base: '#DC2626', dark: '#7F1D1D', light: '#FCA5A5' },
+  red: { base: '#E11D48', dark: '#881337', light: '#FDA4AF' },
   blue: { base: '#2563EB', dark: '#1E3A8A', light: '#93C5FD' },
   green: { base: '#059669', dark: '#064E3B', light: '#6EE7B7' },
-  yellow: { base: '#D97706', dark: '#78350F', light: '#FDE68A' },
-  wild: { base: '#18181B', dark: '#09090B', light: '#FF6B00' },
+  yellow: { base: '#F59E0B', dark: '#92400E', light: '#FDE68A' },
+  wild: { base: '#18181D', dark: '#09090B', light: '#FF6B00' },
 };
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
 
-function getSymbolText(value: CardValue): string {
+function getCornerText(value: CardValue): string {
   switch (value) {
     case 'skip': return '⊘';
     case 'reverse': return '⇄';
@@ -23,54 +23,6 @@ function getSymbolText(value: CardValue): string {
     case 'mass_discard': return '❖';
     default: return value;
   }
-}
-
-/** Ícones de acessibilidade para Modo Daltônico nos cantos */
-function drawColorblindIcon(
-  ctx: CanvasRenderingContext2D,
-  color: WildColor,
-  x: number,
-  y: number,
-  size: number
-) {
-  if (color === 'wild') return;
-  ctx.save();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#0A0A0C';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-
-  if (color === 'red') {
-    // Círculo
-    ctx.arc(x, y, size * 0.5, 0, Math.PI * 2);
-  } else if (color === 'blue') {
-    // Triângulo
-    ctx.moveTo(x, y - size * 0.55);
-    ctx.lineTo(x + size * 0.55, y + size * 0.45);
-    ctx.lineTo(x - size * 0.55, y + size * 0.45);
-    ctx.closePath();
-  } else if (color === 'green') {
-    // Quadrado
-    ctx.rect(x - size * 0.45, y - size * 0.45, size * 0.9, size * 0.9);
-  } else if (color === 'yellow') {
-    // Estrela 5 pontas
-    for (let i = 0; i < 5; i++) {
-      const outerAngle = (i * 2 * Math.PI) / 5 - Math.PI / 2;
-      const innerAngle = outerAngle + Math.PI / 5;
-      const ox = x + Math.cos(outerAngle) * size * 0.58;
-      const oy = y + Math.sin(outerAngle) * size * 0.58;
-      const ix = x + Math.cos(innerAngle) * size * 0.25;
-      const iy = y + Math.sin(innerAngle) * size * 0.25;
-      if (i === 0) ctx.moveTo(ox, oy);
-      else ctx.lineTo(ox, oy);
-      ctx.lineTo(ix, iy);
-    }
-    ctx.closePath();
-  }
-
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
 }
 
 function drawRoundedRect(
@@ -90,12 +42,215 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function drawColorblindIcon(
+  ctx: CanvasRenderingContext2D,
+  color: WildColor,
+  x: number,
+  y: number,
+  size: number
+) {
+  if (color === 'wild') return;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#0A0A0C';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+
+  if (color === 'red') {
+    ctx.arc(x, y, size * 0.48, 0, Math.PI * 2);
+  } else if (color === 'blue') {
+    ctx.moveTo(x, y - size * 0.52);
+    ctx.lineTo(x + size * 0.52, y + size * 0.44);
+    ctx.lineTo(x - size * 0.52, y + size * 0.44);
+    ctx.closePath();
+  } else if (color === 'green') {
+    ctx.rect(x - size * 0.44, y - size * 0.44, size * 0.88, size * 0.88);
+  } else if (color === 'yellow') {
+    for (let i = 0; i < 5; i++) {
+      const outerAngle = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+      const innerAngle = outerAngle + Math.PI / 5;
+      const ox = x + Math.cos(outerAngle) * size * 0.56;
+      const oy = y + Math.sin(outerAngle) * size * 0.56;
+      const ix = x + Math.cos(innerAngle) * size * 0.24;
+      const iy = y + Math.sin(innerAngle) * size * 0.24;
+      if (i === 0) ctx.moveTo(ox, oy);
+      else ctx.lineTo(ox, oy);
+      ctx.lineTo(ix, iy);
+    }
+    ctx.closePath();
+  }
+
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawMiniCard(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  angle: number,
+  fill: string
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.shadowColor = 'rgba(0,0,0,0.4)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, -w / 2 - 8, -h / 2 - 8, w + 16, h + 16, 22);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = fill;
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 16);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCenterArt(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  color: WildColor,
+  value: CardValue
+) {
+  const palette = COLOR_HEX[color];
+  const cx = W / 2;
+  const cy = H / 2;
+
+  ctx.save();
+
+  if (value === 'draw2') {
+    drawMiniCard(ctx, cx - 55, cy + 25, 135, 200, -0.22, palette.base);
+    drawMiniCard(ctx, cx + 55, cy - 25, 135, 200, 0.16, palette.base);
+    ctx.font = '900 120px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.strokeText('+2', cx, cy + 120);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('+2', cx, cy + 120);
+  } else if (value === 'wild4') {
+    drawMiniCard(ctx, cx - 80, cy + 35, 115, 170, -0.32, '#E11D48');
+    drawMiniCard(ctx, cx - 25, cy - 25, 115, 170, -0.1, '#2563EB');
+    drawMiniCard(ctx, cx + 30, cy + 30, 115, 170, 0.12, '#059669');
+    drawMiniCard(ctx, cx + 80, cy - 20, 115, 170, 0.3, '#F59E0B');
+    ctx.font = '900 125px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.strokeText('+4', cx, cy + 135);
+    ctx.fillStyle = '#FF6B00';
+    ctx.fillText('+4', cx, cy + 135);
+  } else if (value === 'wild_sniper') {
+    ctx.strokeStyle = '#FF6B00';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 20, 130, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 175, cy - 20);
+    ctx.lineTo(cx + 175, cy - 20);
+    ctx.moveTo(cx, cy - 195);
+    ctx.lineTo(cx, cy + 155);
+    ctx.stroke();
+    ctx.font = '900 115px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.strokeText('+4', cx, cy + 160);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('+4', cx, cy + 160);
+  } else if (value === 'skip') {
+    ctx.strokeStyle = palette.base;
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 135, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 95, cy - 95);
+    ctx.lineTo(cx + 95, cy + 95);
+    ctx.stroke();
+  } else if (value === 'reverse') {
+    ctx.fillStyle = palette.base;
+    ctx.strokeStyle = palette.base;
+    ctx.lineWidth = 30;
+    ctx.lineCap = 'round';
+    // Seta superior
+    ctx.beginPath();
+    ctx.moveTo(cx - 110, cy - 45);
+    ctx.lineTo(cx + 95, cy - 45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + 135, cy - 45);
+    ctx.lineTo(cx + 65, cy - 95);
+    ctx.lineTo(cx + 65, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+    // Seta inferior
+    ctx.beginPath();
+    ctx.moveTo(cx + 110, cy + 45);
+    ctx.lineTo(cx - 95, cy + 45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 135, cy + 45);
+    ctx.lineTo(cx - 65, cy - 5);
+    ctx.lineTo(cx - 65, cy + 95);
+    ctx.closePath();
+    ctx.fill();
+  } else if (value === 'k_shield') {
+    ctx.fillStyle = palette.base;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 150);
+    ctx.lineTo(cx + 130, cy - 95);
+    ctx.lineTo(cx + 110, cy + 45);
+    ctx.quadraticCurveTo(cx, cy + 155, cx, cy + 165);
+    ctx.quadraticCurveTo(cx, cy + 155, cx - 110, cy + 45);
+    ctx.lineTo(cx - 130, cy - 95);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (value === 'mass_discard') {
+    drawMiniCard(ctx, cx - 60, cy + 15, 110, 160, -0.25, palette.base);
+    drawMiniCard(ctx, cx, cy - 10, 110, 160, 0, palette.dark);
+    drawMiniCard(ctx, cx + 60, cy + 15, 110, 160, 0.25, palette.base);
+  } else if (value === 'wild') {
+    ctx.font = '900 120px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FF6B00';
+    ctx.fillText('K-UNO', cx, cy);
+  } else {
+    // Números 0 a 9 em destaque colorido dentro do oval branco
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 350px "Space Grotesk", sans-serif';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 10;
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.strokeText(value, cx, cy + 14);
+    ctx.fillStyle = palette.base;
+    ctx.fillText(value, cx, cy + 14);
+  }
+
+  ctx.restore();
+}
+
 export function getCardFrontTexture(
   color: WildColor,
   value: CardValue,
   colorblindMode: boolean
 ): THREE.CanvasTexture {
-  const cacheKey = `front_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
+  const cacheKey = `front_v2_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
@@ -108,101 +263,95 @@ export function getCardFrontTexture(
 
   const palette = COLOR_HEX[color];
 
-  // Borda branca laminada externa
-  ctx.fillStyle = '#F8FAFC';
-  drawRoundedRect(ctx, 0, 0, W, H, 76);
-  ctx.fill();
+  // Fundo completo com a cor da borda laminada (sem cantos transparentes/pretos)
+  ctx.fillStyle = color === 'wild' ? '#1E1E26' : '#F8FAFC';
+  ctx.fillRect(0, 0, W, H);
 
-  // Corpo colorido com gradiente sofisticado
+  // Corpo colorido arredondado interno
   const grad = ctx.createLinearGradient(0, 0, W, H);
   grad.addColorStop(0, palette.base);
   grad.addColorStop(1, palette.dark);
   ctx.fillStyle = grad;
-  drawRoundedRect(ctx, 42, 42, W - 84, H - 84, 52);
+  drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 68);
   ctx.fill();
 
-  // Micro-textura halftone sutil K-Pixel Lab no fundo da carta
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-  for (let gx = 64; gx < W - 64; gx += 28) {
-    for (let gy = 64; gy < H - 64; gy += 28) {
+  // Brilho radial suave no topo da carta
+  const sheen = ctx.createRadialGradient(W * 0.3, H * 0.2, 40, W * 0.5, H * 0.5, W * 0.9);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 68);
+  ctx.fill();
+
+  // Micro-textura halftone K-Pixel Lab discreta
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+  for (let gx = 76; gx < W - 76; gx += 30) {
+    for (let gy = 76; gy < H - 76; gy += 30) {
       ctx.beginPath();
-      ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+      ctx.arc(gx, gy, 3, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Oval central clássico inclinado com sombra interna e relevo
+  // Oval central sólido (branco para cartas coloridas, escuro-neon para coringas)
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.42);
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 32;
-  ctx.shadowOffsetY = 14;
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 12;
 
   ctx.beginPath();
-  ctx.ellipse(0, 0, 340, 520, 0, 0, Math.PI * 2);
-  ctx.fillStyle = color === 'wild' ? '#121216' : 'rgba(255, 255, 255, 0.14)';
+  ctx.ellipse(0, 0, 310, 480, 0, 0, Math.PI * 2);
+  ctx.fillStyle = color === 'wild' ? '#121216' : '#FFFFFF';
   ctx.fill();
-  ctx.lineWidth = 22;
-  ctx.strokeStyle = color === 'wild' ? '#FF6B00' : '#FFFFFF';
-  ctx.stroke();
 
-  // Quadrantes coloridos no centro para Coringas
   if (color === 'wild') {
-    const quadColors = ['#DC2626', '#2563EB', '#059669', '#D97706'];
+    const quadColors = ['#E11D48', '#2563EB', '#059669', '#F59E0B'];
     quadColors.forEach((qc, idx) => {
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 220, (idx * Math.PI) / 2, ((idx + 1) * Math.PI) / 2);
+      ctx.arc(0, 0, 295, (idx * Math.PI) / 2, ((idx + 1) * Math.PI) / 2);
       ctx.closePath();
       ctx.fillStyle = qc;
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = 0.26;
       ctx.fill();
     });
     ctx.globalAlpha = 1;
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = '#FF6B00';
+    ctx.stroke();
   }
   ctx.restore();
 
-  // Símbolo central em destaque com contorno escuro
-  const symbol = getSymbolText(value);
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `900 ${symbol.length > 2 ? 230 : 340}px "Space Grotesk", sans-serif`;
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 12;
-  ctx.lineWidth = 22;
-  ctx.strokeStyle = '#0A0A0C';
-  ctx.strokeText(symbol, W / 2, H / 2 + 12);
-  ctx.fillStyle = color === 'wild' ? '#FF6B00' : '#FFFFFF';
-  ctx.fillText(symbol, W / 2, H / 2 + 12);
-  ctx.restore();
+  // Arte / Número central
+  drawCenterArt(ctx, W, H, color, value);
 
-  // Números/símbolos nos 4 cantos (leitura perfeita no leque)
-  const cornerPositions = [
-    { x: 130, y: 155 },
-    { x: W - 130, y: 155 },
-    { x: 130, y: H - 155 },
-    { x: W - 130, y: H - 155 },
+  // Símbolos nos 4 cantos
+  const cornerText = getCornerText(value);
+  const corners = [
+    { x: 138, y: 162 },
+    { x: W - 138, y: 162 },
+    { x: 138, y: H - 162 },
+    { x: W - 138, y: H - 162 },
   ];
 
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `800 ${symbol.length > 2 ? 78 : 108}px "Space Grotesk", sans-serif`;
-  ctx.lineWidth = 10;
+  ctx.font = `900 ${cornerText.length > 2 ? 74 : 104}px "Space Grotesk", sans-serif`;
+  ctx.lineWidth = 12;
   ctx.strokeStyle = '#0A0A0C';
   ctx.fillStyle = '#FFFFFF';
 
-  cornerPositions.forEach((pos, idx) => {
+  corners.forEach((pos, idx) => {
     ctx.save();
     ctx.translate(pos.x, pos.y);
     if (idx >= 2) ctx.rotate(Math.PI);
-    ctx.strokeText(symbol, 0, 0);
-    ctx.fillText(symbol, 0, 0);
+    ctx.strokeText(cornerText, 0, 0);
+    ctx.fillText(cornerText, 0, 0);
     if (colorblindMode) {
-      drawColorblindIcon(ctx, color, 0, 82, 42);
+      drawColorblindIcon(ctx, color, 0, 82, 40);
     }
     ctx.restore();
   });
@@ -216,7 +365,7 @@ export function getCardFrontTexture(
 }
 
 export function getCardBackTexture(): THREE.CanvasTexture {
-  const cacheKey = 'kuno_back_v1';
+  const cacheKey = 'kuno_back_v2';
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
@@ -227,58 +376,52 @@ export function getCardBackTexture(): THREE.CanvasTexture {
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  // Fundo preto fosco K-Pixel Lab
   ctx.fillStyle = '#0A0A0C';
-  drawRoundedRect(ctx, 0, 0, W, H, 76);
-  ctx.fill();
+  ctx.fillRect(0, 0, W, H);
 
-  // Moldura interna laranja vibrante
   ctx.strokeStyle = '#FF6B00';
   ctx.lineWidth = 22;
-  drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 48);
+  drawRoundedRect(ctx, 52, 52, W - 104, H - 104, 62);
   ctx.stroke();
 
-  // Padrão de micro-bolinhas (halftone)
-  ctx.fillStyle = 'rgba(255, 107, 0, 0.12)';
-  for (let gx = 80; gx < W - 80; gx += 26) {
-    for (let gy = 80; gy < H - 80; gy += 26) {
+  ctx.fillStyle = 'rgba(255, 107, 0, 0.13)';
+  for (let gx = 84; gx < W - 84; gx += 26) {
+    for (let gy = 84; gy < H - 84; gy += 26) {
       ctx.beginPath();
-      ctx.arc(gx, gy, 3.5, 0, Math.PI * 2);
+      ctx.arc(gx, gy, 3.4, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Oval central brilhante
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.42);
   ctx.shadowColor = '#FF6B00';
-  ctx.shadowBlur = 48;
+  ctx.shadowBlur = 45;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 320, 490, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 305, 470, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#18181D';
   ctx.fill();
-  ctx.lineWidth = 24;
+  ctx.lineWidth = 22;
   ctx.strokeStyle = '#FF6B00';
   ctx.stroke();
   ctx.restore();
 
-  // Logo K-UNO central
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.18);
-  ctx.font = '900 185px "Space Grotesk", sans-serif';
-  ctx.shadowColor = 'rgba(255, 107, 0, 0.7)';
-  ctx.shadowBlur = 35;
+  ctx.font = '900 180px "Space Grotesk", sans-serif';
+  ctx.shadowColor = 'rgba(255, 107, 0, 0.75)';
+  ctx.shadowBlur = 32;
   ctx.fillStyle = '#FF6B00';
-  ctx.fillText('K-UNO', 0, -10);
+  ctx.fillText('K-UNO', 0, -12);
 
-  ctx.font = '700 44px "Outfit", sans-serif';
+  ctx.font = '700 42px "Outfit", sans-serif';
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText('K-PIXEL LAB', 0, 110);
+  ctx.fillText('K-PIXEL LAB', 0, 108);
   ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);
