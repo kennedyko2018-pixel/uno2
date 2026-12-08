@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { isCardPlayable } from '@/engine/rules';
 import { CardColor } from '@/types/game';
 import { soundFX } from '@/lib/audio';
 
@@ -34,11 +35,13 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     phase,
     players,
     currentTurnIndex,
+    discardPile,
     activeColor,
     pendingDrawCount,
     pendingComboCard,
     pendingTargetAction,
     nineChallenge,
+    rules,
     hasDrawnThisTurn,
     actionLog,
     winnerId,
@@ -56,8 +59,9 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
   const { audio, toggleMute } = useSettingsStore();
 
-  // Estado local do modal de combo (quais cartas jogar e qual fica por cima)
   const localPlayer = players.find((p) => !p.isBot);
+  const topDiscard = discardPile[discardPile.length - 1];
+
   const matchingComboCards =
     phase === 'choosing_combo' && pendingComboCard && localPlayer
       ? localPlayer.hand.filter((c) => c.value === pendingComboCard.value)
@@ -88,11 +92,39 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
   const winner = players.find((p) => p.id === winnerId);
 
+  const canPlayClickedAlone = Boolean(
+    pendingComboCard &&
+      topDiscard &&
+      isCardPlayable(pendingComboCard, topDiscard, activeColor, pendingDrawCount, rules)
+  );
+
+  const isComboSelectionValid = Boolean(
+    topDiscard &&
+      matchingComboCards
+        .filter((c) => selectedComboIds.includes(c.id))
+        .some((c) => isCardPlayable(c, topDiscard, activeColor, pendingDrawCount, rules))
+  );
+
+  const topSelectedCard = matchingComboCards.find((c) => c.id === topComboId);
+  const topColorLabel =
+    topSelectedCard && topSelectedCard.color !== 'wild'
+      ? COLOR_BADGE[topSelectedCard.color].label
+      : '';
+
   const toggleComboCard = (cardId: string) => {
     setSelectedComboIds((prev) => {
       if (prev.includes(cardId)) {
-        if (prev.length === 1) return prev; // Pelo menos 1 carta precisa ficar selecionada
+        if (prev.length === 1) return prev;
         const next = prev.filter((id) => id !== cardId);
+        // Garante que não remova a única carta que combina com a cor da mesa
+        if (
+          topDiscard &&
+          !matchingComboCards
+            .filter((c) => next.includes(c.id))
+            .some((c) => isCardPlayable(c, topDiscard, activeColor, pendingDrawCount, rules))
+        ) {
+          return prev;
+        }
         if (topComboId === cardId) setTopComboId(next[next.length - 1]);
         return next;
       }
@@ -101,6 +133,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   };
 
   const handleConfirmCombo = () => {
+    if (!isComboSelectionValid) return;
     const ordered = [
       ...selectedComboIds.filter((id) => id !== topComboId),
       ...(selectedComboIds.includes(topComboId) ? [topComboId] : []),
@@ -281,17 +314,20 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               COMBO DO NÚMERO {pendingComboCard.value}
             </div>
             <h3 className="font-display font-bold text-lg">
-              Jogar várias cartas &ldquo;{pendingComboCard.value}&rdquo; juntas?
+              Jogar seus &ldquo;{pendingComboCard.value}&rdquo; juntos?
             </h3>
             <p className="text-xs text-zinc-400">
-              Marque quais cartas quer descartar. Clique em &ldquo;Topo&rdquo; para escolher a cor que fica ativa na mesa.
+              Clique em &ldquo;Pôr no topo&rdquo; para escolher qual cor fica valendo na mesa.
             </p>
 
             <div className="flex flex-wrap justify-center gap-3 py-2">
               {matchingComboCards.map((c) => {
                 const isSelected = selectedComboIds.includes(c.id);
                 const isTop = topComboId === c.id;
-                const badge = c.color !== 'wild' ? COLOR_BADGE[c.color] : { label: 'Coringa', bg: 'bg-zinc-800' };
+                const badge =
+                  c.color !== 'wild'
+                    ? COLOR_BADGE[c.color]
+                    : { label: 'Coringa', bg: 'bg-zinc-800' };
 
                 return (
                   <div key={c.id} className="flex flex-col items-center gap-1.5">
@@ -314,7 +350,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
                             : 'bg-kpixel-bg text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {isTop ? 'COR TOPO ★' : 'Pôr no topo'}
+                        {isTop ? 'FICA NO TOPO ★' : 'Pôr no topo'}
                       </button>
                     )}
                   </div>
@@ -329,17 +365,20 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               >
                 CANCELAR
               </button>
+              {canPlayClickedAlone && (
+                <button
+                  onClick={() => confirmCombo([pendingComboCard.id])}
+                  className="px-4 py-3 rounded-xl bg-kpixel-surfaceLight hover:border-white/30 border border-kpixel-border text-white font-display font-bold text-xs"
+                >
+                  SÓ 1
+                </button>
+              )}
               <button
-                onClick={() => confirmCombo([pendingComboCard.id])}
-                className="flex-1 py-3 rounded-xl bg-kpixel-surfaceLight hover:border-white/30 border border-kpixel-border text-white font-display font-bold text-xs"
-              >
-                JOGAR SÓ 1
-              </button>
-              <button
+                disabled={!isComboSelectionValid}
                 onClick={handleConfirmCombo}
-                className="flex-1 py-3 rounded-xl bg-halftone-orange text-black font-display font-black text-sm shadow-kpixel-glow"
+                className="flex-1 py-3 rounded-xl bg-halftone-orange disabled:opacity-40 text-black font-display font-black text-sm shadow-kpixel-glow"
               >
-                JOGAR {selectedComboIds.length}x
+                JOGAR {selectedComboIds.length}x{topColorLabel ? ` (${topColorLabel})` : ''}
               </button>
             </div>
           </div>
