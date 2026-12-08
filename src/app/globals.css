@@ -5,35 +5,41 @@
 @layer base {
   html,
   body {
-    @apply bg-kpixel-bg text-white font-sans antialiased selection:bg-kpixel-orange selection:text-black;
+    background-color: #0A0A0C;
+    color: #FFFFFF;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
     overflow: hidden;
     user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
 }
 
 @layer utilities {
-  /* Textura assinatura K-Pixel Lab: micro-bolinhas pretas sobre superfícies escuras */
   .bg-halftone-dark {
     background-color: #121216;
     background-image: radial-gradient(rgba(0, 0, 0, 0.55) 1.25px, transparent 1.25px);
     background-size: 8px 8px;
   }
 
-  /* Textura halftone sobre headers/botões laranja */
   .bg-halftone-orange {
     background-color: #FF6B00;
     background-image: radial-gradient(rgba(10, 10, 12, 0.28) 1.2px, transparent 1.2px);
     background-size: 6px 6px;
   }
 
-  /* Painel padrão K-Pixel Lab */
   .kpixel-panel {
-    @apply bg-kpixel-surface/95 backdrop-blur-md border border-kpixel-border rounded-3xl shadow-kpixel-card;
+    background-color: rgba(24, 24, 29, 0.95);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 1.5rem;
+    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.75);
     background-image: radial-gradient(rgba(0, 0, 0, 0.35) 1px, transparent 1px);
     background-size: 8px 8px;
   }
 
-  /* Scrollbar customizada discreta */
   .kpixel-scroll::-webkit-scrollbar {
     width: 6px;
   }
