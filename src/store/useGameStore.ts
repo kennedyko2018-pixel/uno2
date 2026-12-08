@@ -17,9 +17,11 @@ import {
 } from '@/engine/deck';
 import {
   canJumpIn,
+  canPlayCardWithCombo,
   getCardLabel,
   getNextPlayerIndex,
   isCardPlayable,
+  isNumberCard,
   sortHand,
 } from '@/engine/rules';
 import {
@@ -87,8 +89,6 @@ function makeLog(message: string, highlightColor?: CardColor | 'orange') {
     highlightColor,
   };
 }
-
-const NUMBER_VALUES = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
 
 const INITIAL_STATE: GameStateSnapshot = {
   phase: 'menu',
@@ -189,13 +189,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, 1800);
   };
 
-  /** Inicia o Desafio do 9 com botão em posição aleatória e reação dos bots */
   const startNineChallenge = (nineCount: number, nextTurnIdx: number) => {
     clearNineTimers();
     const state = get();
     soundFX.play('special');
 
-    // Posição segura e sempre diferente na tela (16%..84% X, 22%..74% Y)
     const posX = 16 + Math.random() * 68;
     const posY = 22 + Math.random() * 52;
     const challengeId = `nine_${Date.now()}`;
@@ -217,7 +215,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       ].slice(0, 12),
     }));
 
-    // Agenda tempos de reação humanos para cada bot
     state.players.forEach((p) => {
       if (!p.isBot) return;
       const diff = p.difficulty ?? 'strategic';
@@ -235,7 +232,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     });
   };
 
-  /** Resolve uma ou múltiplas cartas jogadas (a última do array define a cor ativa) */
   const resolvePlayedCards = (
     playerId: string,
     cardsToPlay: Card[],
@@ -290,7 +286,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     let logMsg =
       cardsToPlay.length > 1
-        ? `${player.name} mandou COMBO ${cardsToPlay.length}x "${getCardLabel(topCard.value)}"!`
+        ? `${player.name} jogou ${cardsToPlay.length}x "${getCardLabel(topCard.value)}"!`
         : `${player.name} jogou ${getCardLabel(topCard.value)}`;
     let angryTargetId: string | null = null;
     let shake = cardsToPlay.length > 1 ? 0.16 : 0;
@@ -376,14 +372,17 @@ export const useGameStore = create<GameStore>((set, get) => {
       discardRotation: (Math.random() - 0.5) * 0.36,
     }));
 
-    const flyingAnim = {
-      id: `fly_${Date.now()}`,
-      card: topCard,
+    // Anima todas as cartas do combo voando em sequência rápida até a pilha
+    const now = Date.now();
+    const flyingAnims = cardsToPlay.slice(0, 4).map((c, idx) => ({
+      id: `fly_${now}_${idx}`,
+      card: c,
       fromSeat: player.seatIndex,
       toSeat: 'discard' as const,
-      startedAt: Date.now(),
-      durationMs: 460,
-    };
+      startedAt: now,
+      durationMs: 390 + idx * 95,
+    }));
+    const animIds = new Set(flyingAnims.map((f) => f.id));
 
     const nextTurnIdx = getNextPlayerIndex(playerIdx, nextDirection, updatedPlayers.length, stepCount);
     const hasWon = remainingHand.length === 0;
@@ -405,7 +404,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       discardPile: [...s.discardPile, ...decoratedDiscards],
       lastActionBy: playerId,
       winnerId: hasWon ? playerId : null,
-      flyingCards: [...s.flyingCards, flyingAnim],
+      flyingCards: [...s.flyingCards, ...flyingAnims],
       localCardsPlayedCount: !player.isBot
         ? s.localCardsPlayedCount + discardedCards.length
         : s.localCardsPlayedCount,
@@ -428,9 +427,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       setTimeout(() => triggerAngryReaction(angryTargetId!, shake), 320);
     }
 
+    const waitMs = 540 + (flyingAnims.length - 1) * 90;
     setTimeout(() => {
       set((s) => ({
-        flyingCards: s.flyingCards.filter((f) => f.id !== flyingAnim.id),
+        flyingCards: s.flyingCards.filter((f) => !animIds.has(f.id)),
         players: s.players.map((p) =>
           p.id === playerId && p.animationState === 'playing'
             ? { ...p, animationState: 'idle' }
@@ -438,7 +438,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         ),
       }));
 
-      // Se jogou um ou mais 9, dispara o desafio do botão aleatório antes de passar a vez
       if (nineCount > 0) {
         startNineChallenge(nineCount, nextTurnIdx);
         return;
@@ -449,7 +448,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         currentTurnIndex: nextTurnIdx,
       }));
       scheduleBotTurnIfNeeded();
-    }, 580);
+    }, waitMs);
   };
 
   return {
@@ -492,9 +491,8 @@ export const useGameStore = create<GameStore>((set, get) => {
           };
         });
 
-      // Carta inicial numérica (0–8) para abertura limpa sem disparar 9 na largada
       let firstCardIndex = deck.findIndex(
-        (c) => c.color !== 'wild' && NUMBER_VALUES.has(c.value) && c.value !== '9'
+        (c) => c.color !== 'wild' && isNumberCard(c.value) && c.value !== '9'
       );
       if (firstCardIndex === -1) firstCardIndex = 0;
       const [firstCard] = deck.splice(firstCardIndex, 1);
@@ -535,23 +533,40 @@ export const useGameStore = create<GameStore>((set, get) => {
       const topDiscard = state.discardPile[state.discardPile.length - 1];
       if (!card || !topDiscard) return;
 
-      if (!isCardPlayable(card, topDiscard, state.activeColor, state.pendingDrawCount, state.rules)) {
+      // Aceita tanto carta diretamente jogável quanto parceira de combo do mesmo número
+      if (
+        !canPlayCardWithCombo(
+          card,
+          currentPlayer.hand,
+          topDiscard,
+          state.activeColor,
+          state.pendingDrawCount,
+          state.rules
+        )
+      ) {
         return;
       }
 
       // Combo de mesmo número (0-9)
-      if (state.rules.enableSameNumberCombo && NUMBER_VALUES.has(card.value)) {
+      if (
+        state.rules.enableSameNumberCombo !== false &&
+        state.pendingDrawCount === 0 &&
+        isNumberCard(card.value)
+      ) {
         const sameNumberCards = currentPlayer.hand.filter((c) => c.value === card.value);
         if (sameNumberCards.length > 1) {
           if (!currentPlayer.isBot) {
-            // Abre o seletor rápido de combo para o jogador local
             set({ phase: 'choosing_combo', pendingComboCard: card });
             return;
           } else {
-            // Bot joga todas as cartas do mesmo número de uma vez
+            // Bot coloca primeiro a carta que combina com a mesa e empilha as outras por cima
+            const baseCard =
+              sameNumberCards.find((c) =>
+                isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules)
+              ) ?? card;
             const ordered = [
-              ...sameNumberCards.filter((c) => c.id !== card.id),
-              card,
+              baseCard,
+              ...sameNumberCards.filter((c) => c.id !== baseCard.id),
             ];
             resolvePlayedCards(playerId, ordered, chosenColor, targetPlayerId);
             return;
@@ -584,7 +599,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     confirmCombo: (orderedCardIds) => {
       const state = get();
       const player = state.players[state.currentTurnIndex];
-      if (!player || state.phase !== 'choosing_combo') return;
+      const topDiscard = state.discardPile[state.discardPile.length - 1];
+      if (!player || !topDiscard || state.phase !== 'choosing_combo') return;
 
       const selectedCards = orderedCardIds
         .map((id) => player.hand.find((c) => c.id === id))
@@ -594,6 +610,12 @@ export const useGameStore = create<GameStore>((set, get) => {
         set({ phase: 'playing', pendingComboCard: null });
         return;
       }
+
+      // Garante que pelo menos 1 carta selecionada no combo combina com a mesa
+      const hasValidBase = selectedCards.some((c) =>
+        isCardPlayable(c, topDiscard, state.activeColor, state.pendingDrawCount, state.rules)
+      );
+      if (!hasValidBase) return;
 
       const topCard = selectedCards[selectedCards.length - 1];
       if (state.rules.sevenZero && topCard.value === '7') {
@@ -693,7 +715,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         new Set([...(player.knownMissingColors ?? []), state.activeColor])
       ).slice(-2);
 
-      // Compra normal (sem ser +2/+4): se a carta comprada servir por cor, número ou coringa, pode jogar!
       const playableDrawnCard = !wasPenaltyDraw
         ? drawn.find((c) => isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules))
         : undefined;
@@ -815,7 +836,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       const newPressed = [...challenge.pressedPlayerIds, playerId];
       const remaining = state.players.filter((p) => !newPressed.includes(p.id));
 
-      // Se sobrou exatamente 1 jogador sem apertar, ele perdeu o Desafio do 9!
       if (remaining.length <= 1) {
         clearNineTimers();
         const loser = remaining[0];
@@ -881,7 +901,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Ainda faltam jogadores apertarem
       set((s) => ({
         nineChallenge: {
           ...challenge,
