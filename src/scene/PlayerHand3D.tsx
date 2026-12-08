@@ -31,21 +31,21 @@ function HandCardItem({
 
   const mid = (total - 1) / 2;
   const offset = index - mid;
-  const spread = Math.min(0.46, 3.6 / Math.max(total, 5));
+  const spread = Math.min(0.42, 3.2 / Math.max(total, 5));
 
   const baseX = offset * spread;
-  const baseY = -Math.abs(offset) * 0.035 + (playable && highlightPlayable ? 0.09 : 0);
+  const baseY = -Math.abs(offset) * 0.028 + (playable && highlightPlayable ? 0.08 : 0);
   const baseZ = index * 0.015;
-  const baseRotZ = -offset * 0.065;
+  const baseRotZ = -offset * 0.055;
 
   const { pos, rot, sc } = useSpring({
     pos: hovered
-      ? [baseX, baseY + 0.34, baseZ + 0.25]
+      ? [baseX, baseY + 0.28, baseZ + 0.2]
       : [baseX, baseY, baseZ],
     rot: hovered
-      ? [-0.15, 0, baseRotZ * 0.3]
-      : [-0.32, 0, baseRotZ],
-    sc: hovered ? 1.16 : 1,
+      ? [-0.14, 0, baseRotZ * 0.25]
+      : [-0.28, 0, baseRotZ],
+    sc: hovered ? 1.15 : 1,
     config: { tension: 280, friction: 24 },
   });
 
@@ -56,7 +56,11 @@ function HandCardItem({
   };
 
   return (
-    <animated.group position={pos as unknown as [number, number, number]} rotation={rot as unknown as [number, number, number]} scale={sc}>
+    <animated.group
+      position={pos as unknown as [number, number, number]}
+      rotation={rot as unknown as [number, number, number]}
+      scale={sc}
+    >
       <Card3D
         card={card}
         highlighted={highlightPlayable && (playable || isJumpInCandidate)}
@@ -101,7 +105,7 @@ export function PlayerHand3D() {
   };
 
   return (
-    <group position={[0, 1.38, 3.05]}>
+    <group position={[0, 1.32, 2.95]} scale={0.64}>
       {localPlayer.hand.map((card, index) => {
         const playable =
           isMyTurn &&
