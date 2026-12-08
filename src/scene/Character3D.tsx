@@ -13,9 +13,9 @@ interface Character3DProps {
 }
 
 const SEAT_TRANSFORM: Record<number, { pos: [number, number, number]; rotY: number }> = {
-  1: { pos: [-3.15, 0, 0], rotY: Math.PI / 2 },   // Esquerda
-  2: { pos: [0, 0, -3.15], rotY: 0 },             // Frente
-  3: { pos: [3.15, 0, 0], rotY: -Math.PI / 2 },   // Direita
+  1: { pos: [-3.1, 0, 0], rotY: Math.PI / 2 },
+  2: { pos: [0, 0, -3.1], rotY: 0 },
+  3: { pos: [3.1, 0, 0], rotY: -Math.PI / 2 },
 };
 
 export function Character3D({ player, isCurrentTurn }: Character3DProps) {
@@ -34,7 +34,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
 
     if (!rootRef.current || !headRef.current || !rightArmRef.current) return;
 
-    // Reset suave
     let headRotX = 0;
     let headRotY = 0;
     let armRotX = -0.5;
@@ -45,22 +44,18 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
       headRotY = Math.sin(t * 0.9 + player.seatIndex) * 0.12;
       headRotX = 0.08 + Math.sin(t * 1.6) * 0.03;
     } else if (state === 'thinking') {
-      // Inclina cabeça e olha de uma carta para outra
       headRotY = Math.sin(t * 3.2) * 0.25;
       headRotX = 0.22;
       armRotX = -0.85 + Math.sin(t * 4) * 0.08;
     } else if (state === 'playing' || state === 'drawing') {
-      // Estende o braço em direção ao centro da mesa
       armRotX = -1.55;
       headRotX = 0.15;
     } else if (state === 'angry') {
-      // Sobrancelhas franzem, bate a mão na mesa e cadeira trepida
       browAngle = 0.42;
       headRotX = -0.22 + Math.sin(t * 28) * 0.06;
       armRotX = -1.25 + Math.abs(Math.sin(t * 16)) * 0.5;
       bodyShakeX = Math.sin(t * 45) * 0.045;
     } else if (state === 'celebrating') {
-      // Levanta os braços comemorando
       armRotX = -2.75 + Math.sin(t * 10) * 0.25;
       headRotX = -0.15;
     }
@@ -79,7 +74,7 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
   const visibleCardsCount = Math.min(player.hand.length, 10);
 
   return (
-    <group ref={rootRef} position={transform.pos} rotation={[0, transform.rotY, 0]}>
+    <group ref={rootRef} position={transform.pos} rotation={[0, transform.rotY, 0]} scale={0.9}>
       {/* Cadeira Estilizada K-Pixel Lab */}
       <group position={[0, 0.45, -0.15]}>
         <mesh castShadow receiveShadow>
@@ -90,7 +85,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <boxGeometry args={[0.7, 1.1, 0.1]} />
           <meshStandardMaterial color="#18181D" roughness={0.6} />
         </mesh>
-        {/* Detalhe LED na cadeira indicando turno ativo */}
         <mesh position={[0, 1.12, -0.24]}>
           <boxGeometry args={[0.48, 0.05, 0.04]} />
           <meshStandardMaterial
@@ -114,7 +108,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <meshStandardMaterial color="#F1C27D" roughness={0.5} />
         </mesh>
 
-        {/* Olhos */}
         <mesh position={[-0.08, 0.02, 0.21]}>
           <sphereGeometry args={[0.032, 12, 12]} />
           <meshStandardMaterial color="#0A0A0C" />
@@ -124,7 +117,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <meshStandardMaterial color="#0A0A0C" />
         </mesh>
 
-        {/* Sobrancelhas Móveis */}
         <mesh ref={leftBrowRef} position={[-0.08, 0.085, 0.22]}>
           <boxGeometry args={[0.08, 0.022, 0.02]} />
           <meshStandardMaterial color="#18181D" />
@@ -134,7 +126,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <meshStandardMaterial color="#18181D" />
         </mesh>
 
-        {/* Acessório do Avatar */}
         {player.avatar.accessory === 'visor' && (
           <mesh position={[0, 0.03, 0.2]}>
             <boxGeometry args={[0.36, 0.09, 0.12]} />
@@ -154,7 +145,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           </group>
         )}
 
-        {/* Aura vermelha quando está com raiva */}
         {player.animationState === 'angry' && (
           <mesh position={[0, 0.34, 0]}>
             <octahedronGeometry args={[0.09, 0]} />
@@ -163,7 +153,7 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         )}
       </group>
 
-      {/* Braço Direito Articulado (Joga / Compra / Bate na mesa) */}
+      {/* Braço Direito Articulado */}
       <group ref={rightArmRef} position={[0.32, 1.25, 0.08]}>
         <mesh position={[0, -0.22, 0]} castShadow>
           <capsuleGeometry args={[0.08, 0.38, 6, 12]} />
@@ -179,8 +169,8 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         </mesh>
       </group>
 
-      {/* Leque de cartas virado para o personagem */}
-      <group position={[0, 1.16, 0.56]} rotation={[0.25, Math.PI, 0]} scale={0.62}>
+      {/* Leque de cartas em escala proporcional ao personagem */}
+      <group position={[0, 1.12, 0.48]} rotation={[0.25, Math.PI, 0]} scale={0.44}>
         {Array.from({ length: visibleCardsCount }).map((_, idx) => {
           const mid = (visibleCardsCount - 1) / 2;
           const offset = idx - mid;
@@ -188,15 +178,15 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
             <Card3D
               key={idx}
               faceDown
-              position={[offset * 0.26, -Math.abs(offset) * 0.03, idx * 0.015]}
+              position={[offset * 0.24, -Math.abs(offset) * 0.03, idx * 0.015]}
               rotation={[0, 0, -offset * 0.09]}
             />
           );
         })}
       </group>
 
-      {/* Tag de Nome, Contagem de Cartas e Balão de Fala / Pensamento */}
-      <Html position={[0, 2.28, 0]} center distanceFactor={8}>
+      {/* Tag de Nome, Contagem de Cartas e Balão */}
+      <Html position={[0, 2.25, 0]} center distanceFactor={8}>
         <div className="flex flex-col items-center gap-1.5 pointer-events-none select-none">
           {(player.speechBubble || player.animationState === 'thinking') && (
             <div className="px-3 py-1 rounded-2xl bg-kpixel-orange text-black font-display font-bold text-xs shadow-kpixel-glow whitespace-nowrap animate-bounce">
