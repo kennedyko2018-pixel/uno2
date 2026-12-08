@@ -21,6 +21,12 @@ const VALUE_ORDER: Record<CardValue, number> = {
   wild_sniper: 17,
 };
 
+const NUMBER_VALUES = new Set<CardValue>(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
+export function isNumberCard(value: CardValue): boolean {
+  return NUMBER_VALUES.has(value);
+}
+
 export function sortHand(hand: Card[]): Card[] {
   return [...hand].sort((a, b) => {
     if (COLOR_ORDER[a.color] !== COLOR_ORDER[b.color]) {
@@ -37,16 +43,13 @@ export function isCardPlayable(
   pendingDrawCount: number,
   rules: GameRules
 ): boolean {
-  // Se há compra pendente (+2/+4 acumulado)
   if (pendingDrawCount > 0) {
-    // K-Shield sempre pode defender contra compras acumuladas
     if (rules.enableKunoCards && card.value === 'k_shield') {
       return true;
     }
     if (!rules.stacking) {
       return false;
     }
-    // Empilhamento: +2 sobre +2, ou +4/+4 Sniper sobre +4
     if (topDiscard.value === 'draw2' && card.value === 'draw2') {
       return true;
     }
@@ -59,16 +62,41 @@ export function isCardPlayable(
     return false;
   }
 
-  // Coringas sempre podem ser jogados quando não há pendência
   if (card.color === 'wild') {
     return true;
   }
 
-  // Combinação de cor ativa ou valor idêntico
   return card.color === activeColor || card.value === topDiscard.value;
 }
 
-/** Verifica se uma carta pode dar Corte (Jump-In) fora do turno */
+/**
+ * Permite clicar em QUALQUER carta do mesmo número na mão se pelo menos
+ * uma delas combinar com a mesa (ex: mesa Azul, mão tem 7 Azul + 7 Verde -> ambos liberam o combo).
+ */
+export function canPlayCardWithCombo(
+  card: Card,
+  hand: Card[],
+  topDiscard: Card,
+  activeColor: CardColor,
+  pendingDrawCount: number,
+  rules: GameRules
+): boolean {
+  if (isCardPlayable(card, topDiscard, activeColor, pendingDrawCount, rules)) {
+    return true;
+  }
+
+  if (rules.enableSameNumberCombo !== false && pendingDrawCount === 0 && isNumberCard(card.value)) {
+    return hand.some(
+      (other) =>
+        other.id !== card.id &&
+        other.value === card.value &&
+        isCardPlayable(other, topDiscard, activeColor, 0, rules)
+    );
+  }
+
+  return false;
+}
+
 export function canJumpIn(card: Card, topDiscard: Card, rules: GameRules): boolean {
   if (!rules.jumpIn) return false;
   if (card.color === 'wild') return false;
