@@ -15,13 +15,12 @@ function CameraRig() {
   const phase = useGameStore((s) => s.phase);
   const shake = useGameStore((s) => s.cameraShakeIntensity);
   const dynamicCamera = useSettingsStore((s) => s.graphics.dynamicCamera);
-  const targetVec = useRef(new THREE.Vector3(0, 1.0, 0));
+  const targetVec = useRef(new THREE.Vector3(0, 0.92, 0));
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
 
     if (phase === 'menu') {
-      // Câmera orbitando suavemente a mesa no fundo da Tela Inicial
       const radius = 5.4;
       camera.position.set(
         Math.sin(t * 0.18) * radius,
@@ -32,14 +31,12 @@ function CameraRig() {
       return;
     }
 
-    // Câmera em 1ª pessoa olhando para a mesa e os oponentes
-    const basePos = new THREE.Vector3(0, 2.55, 4.35);
+    const basePos = new THREE.Vector3(0, 2.75, 4.65);
     if (dynamicCamera) {
-      basePos.x += Math.sin(t * 0.4) * 0.06;
-      basePos.y += Math.cos(t * 0.5) * 0.03;
+      basePos.x += Math.sin(t * 0.4) * 0.05;
+      basePos.y += Math.cos(t * 0.5) * 0.025;
     }
 
-    // Screen shake em +4 / empilhamentos pesados
     if (shake > 0) {
       basePos.x += (Math.random() - 0.5) * shake;
       basePos.y += (Math.random() - 0.5) * shake;
@@ -71,12 +68,11 @@ export function KunoCanvas() {
       <Canvas
         shadows={graphics.dynamicShadows}
         dpr={dpr}
-        camera={{ position: [0, 2.55, 4.35], fov: 46, near: 0.1, far: 50 }}
+        camera={{ position: [0, 2.75, 4.65], fov: 48, near: 0.1, far: 50 }}
       >
         <color attach="background" args={['#0A0A0C']} />
         <fog attach="fog" args={['#0A0A0C', 9, 22]} />
 
-        {/* Iluminação Dramática K-Pixel Lab */}
         <ambientLight intensity={0.45} />
         <spotLight
           position={[0, 7.5, 1.5]}
@@ -92,10 +88,8 @@ export function KunoCanvas() {
 
         <Environment preset="city" environmentIntensity={0.35} />
 
-        {/* Mesa 3D */}
         <Table3D />
 
-        {/* Personagens nas Cadeiras (Oponentes) */}
         {phase !== 'menu' &&
           players
             .filter((p) => p.seatIndex !== 0)
@@ -107,10 +101,8 @@ export function KunoCanvas() {
               />
             ))}
 
-        {/* Mão 3D do Jogador Local */}
         <PlayerHand3D />
 
-        {/* Confetes Laranja #FF6B00 na Vitória */}
         {winnerId && (
           <Sparkles
             count={140}
