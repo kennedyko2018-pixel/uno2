@@ -35,7 +35,7 @@ export function MatchSetupModal({ onClose }: MatchSetupModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
       <div className="kpixel-panel w-full max-w-2xl overflow-hidden">
         <div className="bg-halftone-orange px-6 py-4 flex items-center justify-between text-black">
           <h2 className="font-display font-bold text-xl tracking-tight">CONFIGURAR PARTIDA SOLO</h2>
@@ -45,7 +45,6 @@ export function MatchSetupModal({ onClose }: MatchSetupModalProps) {
         </div>
 
         <div className="p-6 space-y-5 max-h-[72vh] overflow-y-auto kpixel-scroll">
-          {/* Jogadores e Dificuldade */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <label className="text-xs font-display uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -90,7 +89,6 @@ export function MatchSetupModal({ onClose }: MatchSetupModalProps) {
             </div>
           </div>
 
-          {/* Presets de Regras */}
           <div className="space-y-2">
             <label className="text-xs font-display uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-kpixel-orange" /> Presets de Regras
@@ -118,11 +116,12 @@ export function MatchSetupModal({ onClose }: MatchSetupModalProps) {
             </div>
           </div>
 
-          {/* Switches Individuais */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {(
               [
                 ['enableKunoCards', 'Cartas Exclusivas K-UNO'],
+                ['enableSameNumberCombo', 'Combo de Mesmo Número'],
+                ['enableNineRule', 'Regra do 9 (Botão Aleatório)'],
                 ['stacking', 'Empilhamento (+2/+4)'],
                 ['sevenZero', 'Regra do 7-0'],
                 ['drawUntilPlayable', 'Comprar até servir'],
@@ -145,7 +144,6 @@ export function MatchSetupModal({ onClose }: MatchSetupModalProps) {
             ))}
           </div>
 
-          {/* Tema da Mesa */}
           <div className="space-y-2">
             <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
               Ambiente da Mesa 3D
