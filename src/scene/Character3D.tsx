@@ -77,13 +77,13 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
     <group ref={rootRef} position={transform.pos} rotation={[0, transform.rotY, 0]} scale={0.9}>
       {/* Cadeira Arredondada K-Pixel Lab */}
       <group position={[0, 0.45, -0.15]}>
-        <RoundedBox args={[0.74, 0.12, 0.7]} radius={0.05} smoothness={4} castShadow receiveShadow>
+        <RoundedBox args={[0.74, 0.12, 0.7]} radius={0.05} smoothness={2}>
           <meshStandardMaterial color="#18181D" roughness={0.55} />
         </RoundedBox>
-        <RoundedBox args={[0.72, 1.12, 0.12]} position={[0, 0.58, -0.3]} radius={0.055} smoothness={4} castShadow>
+        <RoundedBox args={[0.72, 1.12, 0.12]} position={[0, 0.58, -0.3]} radius={0.055} smoothness={2}>
           <meshStandardMaterial color="#18181D" roughness={0.55} />
         </RoundedBox>
-        <RoundedBox args={[0.46, 0.05, 0.05]} position={[0, 1.12, -0.23]} radius={0.02} smoothness={3}>
+        <RoundedBox args={[0.46, 0.05, 0.05]} position={[0, 1.12, -0.23]} radius={0.02} smoothness={2}>
           <meshStandardMaterial
             color={isCurrentTurn ? '#FF6B00' : '#2E2E38'}
             emissive={isCurrentTurn ? '#FF6B00' : '#000000'}
@@ -93,51 +93,51 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
       </group>
 
       {/* Tronco & Gola */}
-      <mesh position={[0, 1.05, 0]} castShadow>
-        <capsuleGeometry args={[0.27, 0.46, 12, 24]} />
+      <mesh position={[0, 1.05, 0]}>
+        <capsuleGeometry args={[0.27, 0.46, 8, 16]} />
         <meshStandardMaterial color={player.avatar.primaryColor} roughness={0.42} />
       </mesh>
       <mesh position={[0, 1.4, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.16, 0.04, 12, 24]} />
+        <torusGeometry args={[0.16, 0.04, 8, 16]} />
         <meshStandardMaterial color="#18181D" roughness={0.5} />
       </mesh>
 
       {/* Cabeça & Rosto Expressivo */}
       <group ref={headRef} position={[0, 1.66, 0.04]}>
-        <mesh castShadow>
-          <sphereGeometry args={[0.25, 32, 32]} />
+        <mesh>
+          <sphereGeometry args={[0.25, 20, 20]} />
           <meshStandardMaterial color="#F1C27D" roughness={0.45} />
         </mesh>
 
         <mesh position={[-0.08, 0.02, 0.22]}>
-          <sphereGeometry args={[0.032, 16, 16]} />
+          <sphereGeometry args={[0.032, 10, 10]} />
           <meshStandardMaterial color="#0A0A0C" />
         </mesh>
         <mesh position={[0.08, 0.02, 0.22]}>
-          <sphereGeometry args={[0.032, 16, 16]} />
+          <sphereGeometry args={[0.032, 10, 10]} />
           <meshStandardMaterial color="#0A0A0C" />
         </mesh>
 
-        <RoundedBox ref={leftBrowRef} args={[0.085, 0.024, 0.024]} position={[-0.08, 0.088, 0.225]} radius={0.01} smoothness={3}>
+        <RoundedBox ref={leftBrowRef} args={[0.085, 0.024, 0.024]} position={[-0.08, 0.088, 0.225]} radius={0.01} smoothness={1}>
           <meshStandardMaterial color="#18181D" />
         </RoundedBox>
-        <RoundedBox ref={rightBrowRef} args={[0.085, 0.024, 0.024]} position={[0.08, 0.088, 0.225]} radius={0.01} smoothness={3}>
+        <RoundedBox ref={rightBrowRef} args={[0.085, 0.024, 0.024]} position={[0.08, 0.088, 0.225]} radius={0.01} smoothness={1}>
           <meshStandardMaterial color="#18181D" />
         </RoundedBox>
 
         {player.avatar.accessory === 'visor' && (
-          <RoundedBox args={[0.38, 0.095, 0.14]} position={[0, 0.03, 0.2]} radius={0.04} smoothness={4}>
+          <RoundedBox args={[0.38, 0.095, 0.14]} position={[0, 0.03, 0.2]} radius={0.04} smoothness={2}>
             <meshStandardMaterial color="#FF6B00" emissive="#FF6B00" emissiveIntensity={0.6} roughness={0.2} />
           </RoundedBox>
         )}
         {player.avatar.accessory === 'headphones' && (
           <group>
             <mesh position={[-0.25, 0.02, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.075, 0.075, 0.06, 20]} />
+              <cylinderGeometry args={[0.075, 0.075, 0.06, 12]} />
               <meshStandardMaterial color={player.avatar.accentColor} />
             </mesh>
             <mesh position={[0.25, 0.02, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.075, 0.075, 0.06, 20]} />
+              <cylinderGeometry args={[0.075, 0.075, 0.06, 12]} />
               <meshStandardMaterial color={player.avatar.accentColor} />
             </mesh>
           </group>
@@ -145,7 +145,7 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
 
         {player.animationState === 'angry' && (
           <mesh position={[0, 0.35, 0]}>
-            <sphereGeometry args={[0.075, 16, 16]} />
+            <sphereGeometry args={[0.075, 12, 12]} />
             <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={2.5} />
           </mesh>
         )}
@@ -153,24 +153,24 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
 
       {/* Braço Direito + Mão Arredondada */}
       <group ref={rightArmRef} position={[0.33, 1.25, 0.08]}>
-        <mesh position={[0, -0.2, 0]} castShadow>
-          <capsuleGeometry args={[0.08, 0.34, 8, 16]} />
+        <mesh position={[0, -0.2, 0]}>
+          <capsuleGeometry args={[0.08, 0.34, 6, 12]} />
           <meshStandardMaterial color={player.avatar.primaryColor} roughness={0.45} />
         </mesh>
         <mesh position={[0, -0.42, 0]}>
-          <sphereGeometry args={[0.075, 16, 16]} />
+          <sphereGeometry args={[0.075, 12, 12]} />
           <meshStandardMaterial color="#F1C27D" roughness={0.45} />
         </mesh>
       </group>
 
       {/* Braço Esquerdo + Mão segurando o leque */}
       <group position={[-0.33, 1.15, 0.22]} rotation={[-0.7, 0.2, 0]}>
-        <mesh position={[0, -0.18, 0]} castShadow>
-          <capsuleGeometry args={[0.08, 0.32, 8, 16]} />
+        <mesh position={[0, -0.18, 0]}>
+          <capsuleGeometry args={[0.08, 0.32, 6, 12]} />
           <meshStandardMaterial color={player.avatar.primaryColor} roughness={0.45} />
         </mesh>
         <mesh position={[0, -0.38, 0]}>
-          <sphereGeometry args={[0.075, 16, 16]} />
+          <sphereGeometry args={[0.075, 12, 12]} />
           <meshStandardMaterial color="#F1C27D" roughness={0.45} />
         </mesh>
       </group>
