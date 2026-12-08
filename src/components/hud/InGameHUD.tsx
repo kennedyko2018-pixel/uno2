@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -10,6 +10,8 @@ import {
   RotateCcw,
   Layers,
   SkipForward,
+  Hand,
+  Check,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -34,14 +36,19 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     currentTurnIndex,
     activeColor,
     pendingDrawCount,
+    pendingComboCard,
     pendingTargetAction,
+    nineChallenge,
     hasDrawnThisTurn,
     actionLog,
     winnerId,
     drawFromDeck,
     passTurn,
+    confirmCombo,
+    cancelCombo,
     confirmWildColor,
     confirmTargetPlayer,
+    pressNineButton,
     callKuno,
     catchUnprotectedKuno,
     returnToMenu,
@@ -49,9 +56,26 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
   const { audio, toggleMute } = useSettingsStore();
 
+  // Estado local do modal de combo (quais cartas jogar e qual fica por cima)
+  const localPlayer = players.find((p) => !p.isBot);
+  const matchingComboCards =
+    phase === 'choosing_combo' && pendingComboCard && localPlayer
+      ? localPlayer.hand.filter((c) => c.value === pendingComboCard.value)
+      : [];
+
+  const [selectedComboIds, setSelectedComboIds] = useState<string[]>([]);
+  const [topComboId, setTopComboId] = useState<string>('');
+
+  useEffect(() => {
+    if (phase === 'choosing_combo' && pendingComboCard && localPlayer) {
+      const same = localPlayer.hand.filter((c) => c.value === pendingComboCard.value);
+      setSelectedComboIds(same.map((c) => c.id));
+      setTopComboId(pendingComboCard.id);
+    }
+  }, [phase, pendingComboCard, localPlayer]);
+
   if (phase === 'menu') return null;
 
-  const localPlayer = players.find((p) => !p.isBot);
   const currentPlayer = players[currentTurnIndex];
   const isMyTurn = phase === 'playing' && localPlayer && currentPlayer?.id === localPlayer.id;
 
@@ -63,6 +87,32 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   );
 
   const winner = players.find((p) => p.id === winnerId);
+
+  const toggleComboCard = (cardId: string) => {
+    setSelectedComboIds((prev) => {
+      if (prev.includes(cardId)) {
+        if (prev.length === 1) return prev; // Pelo menos 1 carta precisa ficar selecionada
+        const next = prev.filter((id) => id !== cardId);
+        if (topComboId === cardId) setTopComboId(next[next.length - 1]);
+        return next;
+      }
+      return [...prev, cardId];
+    });
+  };
+
+  const handleConfirmCombo = () => {
+    const ordered = [
+      ...selectedComboIds.filter((id) => id !== topComboId),
+      ...(selectedComboIds.includes(topComboId) ? [topComboId] : []),
+    ];
+    confirmCombo(ordered);
+  };
+
+  const localPressedNine =
+    Boolean(localPlayer && nineChallenge?.pressedPlayerIds.includes(localPlayer.id));
+  const nineLoser = nineChallenge?.loserId
+    ? players.find((p) => p.id === nineChallenge.loserId)
+    : null;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-6">
@@ -81,6 +131,11 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
           {pendingDrawCount > 0 && (
             <div className="ml-2 px-2.5 py-1 rounded-xl bg-rose-600 text-white font-display font-bold text-xs animate-pulse">
               ACUMULADO +{pendingDrawCount}
+            </div>
+          )}
+          {isMyTurn && hasDrawnThisTurn && (
+            <div className="ml-2 px-2.5 py-1 rounded-xl bg-kpixel-orange text-black font-display font-bold text-xs">
+              CARTA JOGÁVEL!
             </div>
           )}
         </div>
@@ -114,6 +169,41 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
+      {/* DESAFIO DO 9: Botão em posição aleatória a cada vez */}
+      {phase === 'nine_challenge' && nineChallenge && localPlayer && (
+        <div
+          style={{
+            left: `${nineChallenge.posX}%`,
+            top: `${nineChallenge.posY}%`,
+            transform: 'translate(-50%, -50%)',
+          }}
+          className="fixed z-50 pointer-events-auto"
+        >
+          {nineLoser ? (
+            <div className="px-6 py-4 rounded-3xl bg-rose-600 border-2 border-white text-white font-display font-black text-lg shadow-2xl text-center animate-bounce">
+              {nineLoser.id === localPlayer.id
+                ? `VOCÊ DEMOROU! +${nineChallenge.nineCount}`
+                : `${nineLoser.name} COMEU +${nineChallenge.nineCount}!`}
+            </div>
+          ) : localPressedNine ? (
+            <div className="px-6 py-4 rounded-3xl bg-emerald-600 border-2 border-emerald-300 text-white font-display font-bold text-base shadow-xl flex items-center gap-2">
+              <Check className="w-5 h-5" /> VOCÊ BATEU!
+            </div>
+          ) : (
+            <button
+              onClick={() => pressNineButton(localPlayer.id)}
+              className="px-7 py-5 rounded-3xl bg-halftone-orange hover:bg-kpixel-orangeHover border-4 border-white text-black font-display font-black text-2xl shadow-[0_0_40px_rgba(255,107,0,0.85)] flex items-center gap-3 animate-pulse active:scale-90 transition-transform cursor-pointer"
+            >
+              <Hand className="w-7 h-7 fill-black" />
+              <span>BATE NO 9!</span>
+              <span className="px-2.5 py-0.5 rounded-xl bg-black text-kpixel-orange text-sm">
+                +{nineChallenge.nineCount}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Log Visual (Esquerda) & Ações do Turno / Botão K-UNO (Direita) */}
       <div className="flex items-end justify-between">
         <div className="hidden md:flex flex-col gap-1.5 max-w-xs">
@@ -121,7 +211,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             <div
               key={entry.id}
               style={{ opacity: 1 - idx * 0.18 }}
-              className="px-3.5 py-1.5 rounded-xl bg-kpixel-surface/85 border border-white/10 text-xs font-medium text-zinc-200 backdrop-blur-md flex items-center gap-2"
+              className="px-3.5 py-1.5 rounded-xl bg-kpixel-surface/95 border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-2"
             >
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
@@ -159,7 +249,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </button>
           )}
 
-          {/* Ação de Comprar ou Passar a Vez */}
           {isMyTurn && localPlayer && !hasDrawnThisTurn && (
             <button
               onClick={() => drawFromDeck(localPlayer.id)}
@@ -184,9 +273,82 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
+      {/* Modal: Combo de Mesmo Número */}
+      {phase === 'choosing_combo' && pendingComboCard && (
+        <div className="fixed inset-0 z-30 bg-black/65 flex items-center justify-center pointer-events-auto p-4">
+          <div className="kpixel-panel p-6 max-w-md w-full space-y-4 text-center">
+            <div className="inline-block px-3 py-1 rounded-full bg-halftone-orange text-black font-display font-bold text-xs">
+              COMBO DO NÚMERO {pendingComboCard.value}
+            </div>
+            <h3 className="font-display font-bold text-lg">
+              Jogar várias cartas &ldquo;{pendingComboCard.value}&rdquo; juntas?
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Marque quais cartas quer descartar. Clique em &ldquo;Topo&rdquo; para escolher a cor que fica ativa na mesa.
+            </p>
+
+            <div className="flex flex-wrap justify-center gap-3 py-2">
+              {matchingComboCards.map((c) => {
+                const isSelected = selectedComboIds.includes(c.id);
+                const isTop = topComboId === c.id;
+                const badge = c.color !== 'wild' ? COLOR_BADGE[c.color] : { label: 'Coringa', bg: 'bg-zinc-800' };
+
+                return (
+                  <div key={c.id} className="flex flex-col items-center gap-1.5">
+                    <button
+                      onClick={() => toggleComboCard(c.id)}
+                      className={`w-16 h-24 rounded-2xl ${badge.bg} font-display font-black text-3xl text-white border-4 transition-all ${
+                        isSelected
+                          ? 'border-white scale-105 shadow-lg'
+                          : 'border-transparent opacity-35 scale-95'
+                      }`}
+                    >
+                      {c.value}
+                    </button>
+                    {isSelected && (
+                      <button
+                        onClick={() => setTopComboId(c.id)}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-display font-bold ${
+                          isTop
+                            ? 'bg-kpixel-orange text-black'
+                            : 'bg-kpixel-bg text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {isTop ? 'COR TOPO ★' : 'Pôr no topo'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                onClick={cancelCombo}
+                className="px-4 py-3 rounded-xl bg-kpixel-bg border border-kpixel-border text-zinc-300 font-display font-bold text-xs"
+              >
+                CANCELAR
+              </button>
+              <button
+                onClick={() => confirmCombo([pendingComboCard.id])}
+                className="flex-1 py-3 rounded-xl bg-kpixel-surfaceLight hover:border-white/30 border border-kpixel-border text-white font-display font-bold text-xs"
+              >
+                JOGAR SÓ 1
+              </button>
+              <button
+                onClick={handleConfirmCombo}
+                className="flex-1 py-3 rounded-xl bg-halftone-orange text-black font-display font-black text-sm shadow-kpixel-glow"
+              >
+                JOGAR {selectedComboIds.length}x
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal: Seletor de Cor (Coringa) */}
       {phase === 'choosing_color' && (
-        <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+        <div className="fixed inset-0 z-30 bg-black/65 flex items-center justify-center pointer-events-auto">
           <div className="kpixel-panel p-6 text-center space-y-4">
             <h3 className="font-display font-bold text-lg">ESCOLHA A NOVA COR</h3>
             <div className="grid grid-cols-2 gap-3">
@@ -209,7 +371,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
       {/* Modal: Seletor de Alvo (+4 Sniper ou Regra do 7) */}
       {phase === 'choosing_target' && localPlayer && (
-        <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+        <div className="fixed inset-0 z-30 bg-black/65 flex items-center justify-center pointer-events-auto">
           <div className="kpixel-panel p-6 text-center space-y-4 max-w-sm w-full">
             <h3 className="font-display font-bold text-lg">
               {pendingTargetAction === 'sniper_draw4'
@@ -239,7 +401,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
       {/* Tela de Fim de Partida */}
       {phase === 'round_over' && winner && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-md flex items-center justify-center pointer-events-auto p-4">
+        <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center pointer-events-auto p-4">
           <div className="kpixel-panel p-8 max-w-md w-full text-center space-y-5">
             <div className="inline-block px-4 py-1 rounded-full bg-halftone-orange text-black font-display font-bold text-xs">
               FIM DE PARTIDA
