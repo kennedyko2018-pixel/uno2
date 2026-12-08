@@ -191,8 +191,8 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         })}
       </group>
 
-      {/* Tag de Nome e Balão */}
-      <Html position={[0, 2.25, 0]} center distanceFactor={8}>
+      {/* Tag de Nome e Balão (leve, sem blur nem recálculo de escala) */}
+      <Html position={[0, 2.28, 0]} center>
         <div className="flex flex-col items-center gap-1.5 pointer-events-none select-none">
           {(player.speechBubble || player.animationState === 'thinking') && (
             <div className="px-3.5 py-1 rounded-full bg-kpixel-orange text-black font-display font-bold text-xs shadow-kpixel-glow whitespace-nowrap animate-bounce">
@@ -200,10 +200,10 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
             </div>
           )}
           <div
-            className={`px-3.5 py-1 rounded-full border text-xs font-display font-semibold flex items-center gap-2 backdrop-blur-md ${
+            className={`px-3.5 py-1 rounded-full border text-xs font-display font-semibold flex items-center gap-2 ${
               isCurrentTurn
-                ? 'bg-kpixel-surface/95 border-kpixel-orange text-white shadow-kpixel-glow'
-                : 'bg-kpixel-bg/85 border-white/10 text-zinc-300'
+                ? 'bg-kpixel-surface border-kpixel-orange text-white shadow-kpixel-glow'
+                : 'bg-kpixel-bg/95 border-white/15 text-zinc-300'
             }`}
           >
             <span>{player.name}</span>
