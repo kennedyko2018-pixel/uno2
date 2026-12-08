@@ -28,6 +28,7 @@ import {
   decideBotMove,
   pickRandomQuote,
 } from '@/engine/botAI';
+import { soundFX } from '@/lib/audio';
 import { useSettingsStore } from './useSettingsStore';
 import { useProfileStore } from './useProfileStore';
 
@@ -36,17 +37,19 @@ export interface StartMatchConfig {
   botDifficulty: BotDifficulty;
   rules: GameRules;
   tableTheme: TableTheme;
-  customPlayers?: Player[]; // Usado no modo Multiplayer Online
+  customPlayers?: Player[];
 }
 
 interface GameStore extends GameStateSnapshot {
   localCardsPlayedCount: number;
+  hasDrawnThisTurn: boolean;
   startMatch: (config: StartMatchConfig) => void;
   returnToMenu: () => void;
   playCard: (playerId: string, cardId: string, chosenColor?: CardColor, targetPlayerId?: string) => void;
   confirmWildColor: (color: CardColor) => void;
   confirmTargetPlayer: (targetPlayerId: string) => void;
   drawFromDeck: (playerId: string) => void;
+  passTurn: (playerId: string) => void;
   callKuno: (playerId: string) => void;
   catchUnprotectedKuno: (accuserId: string, targetId: string) => void;
   triggerJumpIn: (playerId: string, cardId: string) => void;
@@ -71,6 +74,8 @@ function makeLog(message: string, highlightColor?: CardColor | 'orange') {
   };
 }
 
+const NUMBER_VALUES = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
 const INITIAL_STATE: GameStateSnapshot = {
   phase: 'menu',
   players: [],
@@ -92,7 +97,6 @@ const INITIAL_STATE: GameStateSnapshot = {
 };
 
 export const useGameStore = create<GameStore>((set, get) => {
-  /** Agenda o turno do Bot com tempos humanos e animação de 'thinking' */
   const scheduleBotTurnIfNeeded = () => {
     clearScheduledBot();
     const state = get();
@@ -104,7 +108,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     const topDiscard = state.discardPile[state.discardPile.length - 1];
     const botSpeed = useSettingsStore.getState().gameplay.botSpeed;
 
-    // Coloca o bot no estado visual de "pensando"
     set((s) => ({
       players: s.players.map((p) =>
         p.id === currentPlayer.id ? { ...p, animationState: 'thinking' } : p
@@ -127,7 +130,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (freshState.players[freshState.currentTurnIndex]?.id !== currentPlayer.id) return;
 
       if (decision.action === 'play' && decision.card) {
-        // Bot grita K-UNO automaticamente ao baixar para 1 carta (90% de precisão)
         if (currentPlayer.hand.length === 2 && Math.random() < 0.9) {
           get().callKuno(currentPlayer.id);
         }
@@ -143,8 +145,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, decision.thinkingMs);
   };
 
-  /** Dispara reação de raiva em um jogador atingido por +2, +4 ou Bloqueio */
   const triggerAngryReaction = (targetId: string, shakeIntensity = 0.25) => {
+    soundFX.play('angry');
     set((s) => ({
       cameraShakeIntensity: shakeIntensity,
       players: s.players.map((p) =>
@@ -170,7 +172,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, 1800);
   };
 
-  /** Finaliza a jogada aplicando efeitos especiais, animações e passando o turno */
   const resolvePlayedCard = (
     playerId: string,
     card: Card,
@@ -184,7 +185,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     const player = state.players[playerIdx];
     const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
 
-    // Remove carta(s) da mão (Mass Discard remove todas da mesma cor)
+    const isSpecialSound =
+      card.color === 'wild' ||
+      ['draw2', 'skip', 'reverse', 'k_shield', 'mass_discard'].includes(card.value);
+    soundFX.play(isSpecialSound ? 'special' : 'card_play');
+
     let discardedCards: Card[] = [card];
     let remainingHand = player.hand.filter((c) => c.id !== card.id);
 
@@ -219,10 +224,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     let angryTargetId: string | null = null;
     let shake = 0;
 
-    // Efeitos especiais
     if (card.value === 'reverse') {
       if (updatedPlayers.length === 2) {
-        stepCount = 2; // Em 2 jogadores, Inverter funciona como Bloqueio
+        stepCount = 2;
       } else {
         nextDirection = (state.direction * -1) as 1 | -1;
       }
@@ -245,7 +249,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       shake = 0.45;
       logMsg = `${player.name} lançou Coringa +4!`;
     } else if (card.value === 'wild_sniper' && targetPlayerId) {
-      // +4 Direcionado: aplica compra imediata ao alvo escolhido
       let drawPile = [...state.drawPile];
       let discardPile = [...state.discardPile];
       const drawn: Card[] = [];
@@ -270,14 +273,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       const targetName = updatedPlayers.find((p) => p.id === targetPlayerId)?.name ?? 'Alvo';
       logMsg = `${player.name} acertou +4 Sniper em ${targetName}!`;
     } else if (card.value === 'k_shield' && state.pendingDrawCount > 0) {
-      // Reflete a compra acumulada invertendo o sentido
       nextDirection = (state.direction * -1) as 1 | -1;
       const victimIdx = getNextPlayerIndex(playerIdx, nextDirection, updatedPlayers.length, 1);
       angryTargetId = updatedPlayers[victimIdx].id;
       shake = 0.35;
       logMsg = `${player.name} ativou K-SHIELD e refletiu +${nextPendingDraw}!`;
     } else if (state.rules.sevenZero && card.value === '7' && targetPlayerId) {
-      // Regra do 7: Troca de mãos
       const target = updatedPlayers.find((p) => p.id === targetPlayerId);
       if (target) {
         const myHand = remainingHand;
@@ -290,7 +291,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         logMsg = `${player.name} trocou de mão com ${target.name} (Regra do 7)!`;
       }
     } else if (state.rules.sevenZero && card.value === '0') {
-      // Regra do 0: Rotaciona todas as mãos no sentido do jogo
       const hands = updatedPlayers.map((p) => p.hand);
       updatedPlayers = updatedPlayers.map((p, idx) => {
         const donorIdx = getNextPlayerIndex(idx, (nextDirection * -1) as 1 | -1, updatedPlayers.length, 1);
@@ -300,10 +300,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       logMsg = `${player.name} jogou 0 — todas as mãos rotacionaram!`;
     }
 
-    // Adiciona cartas à pilha de descarte com rotação aleatória realista
     const decoratedDiscards = discardedCards.map((c) => ({
       ...c,
-      discardRotation: (Math.random() - 0.5) * 0.42,
+      discardRotation: (Math.random() - 0.5) * 0.36,
     }));
 
     const flyingAnim = {
@@ -312,7 +311,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       fromSeat: player.seatIndex,
       toSeat: 'discard' as const,
       startedAt: Date.now(),
-      durationMs: 480,
+      durationMs: 460,
     };
 
     const nextTurnIdx = getNextPlayerIndex(playerIdx, nextDirection, updatedPlayers.length, stepCount);
@@ -326,6 +325,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       pendingDrawCount: nextPendingDraw,
       pendingWildCard: null,
       pendingTargetAction: null,
+      hasDrawnThisTurn: false,
       discardPile: [...s.discardPile, ...decoratedDiscards],
       lastActionBy: playerId,
       winnerId: hasWon ? playerId : null,
@@ -336,6 +336,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     if (hasWon) {
       clearScheduledBot();
+      soundFX.play('win');
       useProfileStore.getState().recordGameResult(!player.isBot, get().localCardsPlayedCount);
       set((s) => ({
         players: s.players.map((p) =>
@@ -346,10 +347,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     }
 
     if (angryTargetId) {
-      setTimeout(() => triggerAngryReaction(angryTargetId!, shake), 350);
+      setTimeout(() => triggerAngryReaction(angryTargetId!, shake), 320);
     }
 
-    // Aguarda animação de voo da carta concluir antes de liberar próximo turno
     setTimeout(() => {
       set((s) => ({
         phase: s.phase === 'round_over' ? 'round_over' : 'playing',
@@ -362,12 +362,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         ),
       }));
       scheduleBotTurnIfNeeded();
-    }, 620);
+    }, 600);
   };
 
   return {
     ...INITIAL_STATE,
     localCardsPlayedCount: 0,
+    hasDrawnThisTurn: false,
 
     startMatch: ({ playerCount, botDifficulty, rules, tableTheme, customPlayers }) => {
       clearScheduledBot();
@@ -404,8 +405,8 @@ export const useGameStore = create<GameStore>((set, get) => {
           };
         });
 
-      // Primeira carta da pilha de descarte não pode ser Coringa
-      let firstCardIndex = deck.findIndex((c) => c.color !== 'wild');
+      // Carta inicial sempre numérica (0–9) para abertura limpa da rodada
+      let firstCardIndex = deck.findIndex((c) => c.color !== 'wild' && NUMBER_VALUES.has(c.value));
       if (firstCardIndex === -1) firstCardIndex = 0;
       const [firstCard] = deck.splice(firstCardIndex, 1);
       firstCard.discardRotation = 0;
@@ -424,13 +425,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         rules,
         tableTheme,
         localCardsPlayedCount: 0,
+        hasDrawnThisTurn: false,
         actionLog: [makeLog('Partida iniciada! Boa sorte.', 'orange')],
       });
     },
 
     returnToMenu: () => {
       clearScheduledBot();
-      set({ ...INITIAL_STATE, phase: 'menu' });
+      set({ ...INITIAL_STATE, phase: 'menu', hasDrawnThisTurn: false });
     },
 
     playCard: (playerId, cardId, chosenColor, targetPlayerId) => {
@@ -448,13 +450,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Se jogador local jogou Coringa sem escolher cor ainda, abre seletor
       if (!currentPlayer.isBot && card.color === 'wild' && !chosenColor) {
         set({ phase: 'choosing_color', pendingWildCard: card });
         return;
       }
 
-      // Se jogador local jogou 7 (com regra 7-0) ou Sniper +4 sem alvo, abre seletor de alvo
       if (
         !currentPlayer.isBot &&
         !targetPlayerId &&
@@ -500,7 +500,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     drawFromDeck: (playerId) => {
       const state = get();
-      if (state.phase !== 'playing') return;
+      if (state.phase !== 'playing' || state.hasDrawnThisTurn) return;
 
       const playerIdx = state.players.findIndex((p) => p.id === playerId);
       if (playerIdx !== state.currentTurnIndex) return;
@@ -508,18 +508,20 @@ export const useGameStore = create<GameStore>((set, get) => {
       const player = state.players[playerIdx];
       const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
 
+      soundFX.play('card_draw');
+
       let drawPile = [...state.drawPile];
       let discardPile = [...state.discardPile];
-      const cardsToDraw = state.pendingDrawCount > 0 ? state.pendingDrawCount : 1;
+      const wasPenaltyDraw = state.pendingDrawCount > 0;
+      const cardsToDraw = wasPenaltyDraw ? state.pendingDrawCount : 1;
       const drawn: Card[] = [];
 
       const topDiscard = discardPile[discardPile.length - 1];
-      const maxDraws =
-        state.pendingDrawCount > 0
-          ? cardsToDraw
-          : state.rules.drawUntilPlayable
-          ? state.rules.maxDrawLimit
-          : 1;
+      const maxDraws = wasPenaltyDraw
+        ? cardsToDraw
+        : state.rules.drawUntilPlayable
+        ? state.rules.maxDrawLimit
+        : 1;
 
       for (let i = 0; i < maxDraws; i++) {
         if (drawPile.length === 0) {
@@ -531,9 +533,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         if (!popped) break;
         drawn.push(popped);
 
-        // Para de comprar assim que achar carta jogável (quando Draw Until Playable ativo)
         if (
-          state.pendingDrawCount === 0 &&
+          !wasPenaltyDraw &&
           state.rules.drawUntilPlayable &&
           isCardPlayable(popped, topDiscard, state.activeColor, 0, state.rules)
         ) {
@@ -541,13 +542,17 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
-      const newHand = !player.isBot && autoSort
-        ? sortHand([...player.hand, ...drawn])
-        : [...player.hand, ...drawn];
+      const newHand =
+        !player.isBot && autoSort ? sortHand([...player.hand, ...drawn]) : [...player.hand, ...drawn];
 
       const missingColors = Array.from(
         new Set([...(player.knownMissingColors ?? []), state.activeColor])
       ).slice(-2);
+
+      // Verifica se comprou alguma carta jogável (quando não foi punição de +2/+4)
+      const playableDrawnCard = !wasPenaltyDraw
+        ? drawn.find((c) => isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules))
+        : undefined;
 
       const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
 
@@ -558,7 +563,7 @@ export const useGameStore = create<GameStore>((set, get) => {
             fromSeat: 'deck' as const,
             toSeat: player.seatIndex,
             startedAt: Date.now(),
-            durationMs: 420,
+            durationMs: 400,
           }
         : null;
 
@@ -580,15 +585,54 @@ export const useGameStore = create<GameStore>((set, get) => {
             : p
         ),
         actionLog: [
-          makeLog(`${player.name} comprou ${drawn.length} carta${drawn.length > 1 ? 's' : ''}.`),
+          makeLog(
+            `${player.name} comprou ${drawn.length} carta${drawn.length > 1 ? 's' : ''}.`,
+            wasPenaltyDraw ? 'red' : undefined
+          ),
           ...s.actionLog,
         ].slice(0, 12),
       }));
 
       setTimeout(() => {
+        // Se comprou carta jogável, permite jogar na hora!
+        if (playableDrawnCard) {
+          set((s) => ({
+            phase: 'playing',
+            hasDrawnThisTurn: true,
+            flyingCards: flyingAnim
+              ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
+              : s.flyingCards,
+            players: s.players.map((p) =>
+              p.id === playerId ? { ...p, animationState: 'idle' } : p
+            ),
+            actionLog: !player.isBot
+              ? [makeLog('Carta jogável comprada! Jogue ou passe a vez.', 'orange'), ...s.actionLog].slice(0, 12)
+              : s.actionLog,
+          }));
+
+          if (player.isBot) {
+            botTimeoutId = setTimeout(() => {
+              const bestColor =
+                playableDrawnCard.color === 'wild'
+                  ? CARD_COLORS[Math.floor(Math.random() * CARD_COLORS.length)]
+                  : undefined;
+              const opponents = get().players.filter((p) => p.id !== player.id);
+              const targetId =
+                playableDrawnCard.value === 'wild_sniper' ||
+                (get().rules.sevenZero && playableDrawnCard.value === '7')
+                  ? opponents[0]?.id
+                  : undefined;
+              get().playCard(player.id, playableDrawnCard.id, bestColor, targetId);
+            }, 650);
+          }
+          return;
+        }
+
+        // Caso contrário, passa o turno normalmente
         set((s) => ({
           phase: 'playing',
           currentTurnIndex: nextTurnIdx,
+          hasDrawnThisTurn: false,
           flyingCards: flyingAnim
             ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
             : s.flyingCards,
@@ -597,10 +641,26 @@ export const useGameStore = create<GameStore>((set, get) => {
           ),
         }));
         scheduleBotTurnIfNeeded();
-      }, 650);
+      }, 580);
+    },
+
+    passTurn: (playerId) => {
+      const state = get();
+      if (state.phase !== 'playing' || !state.hasDrawnThisTurn) return;
+      const playerIdx = state.players.findIndex((p) => p.id === playerId);
+      if (playerIdx !== state.currentTurnIndex) return;
+
+      const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
+      set((s) => ({
+        currentTurnIndex: nextTurnIdx,
+        hasDrawnThisTurn: false,
+        actionLog: [makeLog(`${s.players[playerIdx].name} passou a vez.`), ...s.actionLog].slice(0, 12),
+      }));
+      scheduleBotTurnIfNeeded();
     },
 
     callKuno: (playerId) => {
+      soundFX.play('kuno');
       set((s) => ({
         players: s.players.map((p) =>
           p.id === playerId
