@@ -3,7 +3,10 @@ import type { Config } from 'tailwindcss';
 const config: Config = {
   darkMode: 'class',
   content: [
-    './src/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/scene/**/*.{js,ts,jsx,tsx,mdx}',
   ],
   theme: {
     extend: {
@@ -17,6 +20,13 @@ const config: Config = {
           orangeHover: '#FF8533',
           orangeDim: 'rgba(255, 107, 0, 0.15)',
           border: 'rgba(255, 255, 255, 0.08)',
+        },
+        card: {
+          red: '#DC2626',
+          blue: '#2563EB',
+          green: '#059669',
+          yellow: '#D97706',
+          wild: '#18181B',
         },
       },
       fontFamily: {
