@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useSpring, animated } from '@react-spring/three';
+import React, { useRef, useState } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { canJumpIn, isCardPlayable } from '@/engine/rules';
@@ -25,6 +26,7 @@ function HandCardItem({
   isJumpInCandidate,
   onPlay,
 }: HandCardItemProps) {
+  const groupRef = useRef<THREE.Group>(null);
   const [hovered, setHovered] = useState(false);
   const highlightPlayable = useSettingsStore((s) => s.gameplay.highlightPlayableCards);
   const playConfirmation = useSettingsStore((s) => s.gameplay.playConfirmation);
@@ -38,15 +40,27 @@ function HandCardItem({
   const baseZ = index * 0.016;
   const baseRotZ = -offset * 0.06;
 
-  const { pos, rot, sc } = useSpring({
-    pos: hovered
-      ? [baseX, baseY + 0.3, baseZ + 0.22]
-      : [baseX, baseY, baseZ],
-    rot: hovered
-      ? [-0.14, 0, baseRotZ * 0.25]
-      : [-0.28, 0, baseRotZ],
-    sc: hovered ? 1.15 : 1,
-    config: { tension: 280, friction: 24 },
+  useFrame((_, delta) => {
+    const g = groupRef.current;
+    if (!g) return;
+
+    const step = Math.min(1, delta * 16);
+    const targetX = baseX;
+    const targetY = hovered ? baseY + 0.3 : baseY;
+    const targetZ = hovered ? baseZ + 0.22 : baseZ;
+    const targetRotX = hovered ? -0.14 : -0.28;
+    const targetRotZ = hovered ? baseRotZ * 0.25 : baseRotZ;
+    const targetScale = hovered ? 1.15 : 1;
+
+    g.position.x = THREE.MathUtils.lerp(g.position.x, targetX, step);
+    g.position.y = THREE.MathUtils.lerp(g.position.y, targetY, step);
+    g.position.z = THREE.MathUtils.lerp(g.position.z, targetZ, step);
+
+    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, targetRotX, step);
+    g.rotation.z = THREE.MathUtils.lerp(g.rotation.z, targetRotZ, step);
+
+    const nextS = THREE.MathUtils.lerp(g.scale.x, targetScale, step);
+    g.scale.setScalar(nextS);
   });
 
   const handleTrigger = () => {
@@ -56,11 +70,7 @@ function HandCardItem({
   };
 
   return (
-    <animated.group
-      position={pos as unknown as [number, number, number]}
-      rotation={rot as unknown as [number, number, number]}
-      scale={sc}
-    >
+    <group ref={groupRef} position={[baseX, baseY, baseZ]} rotation={[-0.28, 0, baseRotZ]}>
       <Card3D
         card={card}
         highlighted={highlightPlayable && (playable || isJumpInCandidate)}
@@ -75,7 +85,7 @@ function HandCardItem({
         onClick={playConfirmation === 'single_click' ? handleTrigger : undefined}
         onDoubleClick={playConfirmation === 'double_click' ? handleTrigger : undefined}
       />
-    </animated.group>
+    </group>
   );
 }
 
