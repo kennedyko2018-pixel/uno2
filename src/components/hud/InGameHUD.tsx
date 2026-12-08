@@ -1,7 +1,16 @@
 'use client';
 
 import React from 'react';
-import { Volume2, VolumeX, Settings, LogOut, AlertTriangle, RotateCcw } from 'lucide-react';
+import {
+  Volume2,
+  VolumeX,
+  Settings,
+  LogOut,
+  AlertTriangle,
+  RotateCcw,
+  Layers,
+  SkipForward,
+} from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { CardColor } from '@/types/game';
@@ -12,7 +21,7 @@ interface InGameHUDProps {
 }
 
 const COLOR_BADGE: Record<CardColor, { label: string; bg: string }> = {
-  red: { label: 'Vermelho', bg: 'bg-red-600' },
+  red: { label: 'Vermelho', bg: 'bg-rose-600' },
   blue: { label: 'Azul', bg: 'bg-blue-600' },
   green: { label: 'Verde', bg: 'bg-emerald-600' },
   yellow: { label: 'Amarelo', bg: 'bg-amber-500' },
@@ -26,8 +35,11 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     activeColor,
     pendingDrawCount,
     pendingTargetAction,
+    hasDrawnThisTurn,
     actionLog,
     winnerId,
+    drawFromDeck,
+    passTurn,
     confirmWildColor,
     confirmTargetPlayer,
     callKuno,
@@ -41,7 +53,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
   const localPlayer = players.find((p) => !p.isBot);
   const currentPlayer = players[currentTurnIndex];
-  const isMyTurn = localPlayer && currentPlayer?.id === localPlayer.id;
+  const isMyTurn = phase === 'playing' && localPlayer && currentPlayer?.id === localPlayer.id;
 
   const showKunoBtn =
     localPlayer && localPlayer.hand.length <= 2 && !localPlayer.hasCalledKuno && phase === 'playing';
@@ -56,7 +68,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-6">
       {/* Barra Superior */}
       <div className="flex items-start justify-between gap-4">
-        {/* Status do Turno & Cor Ativa */}
         <div className="kpixel-panel px-4 py-2.5 flex items-center gap-3 pointer-events-auto">
           <div className={`w-4 h-4 rounded-full ${COLOR_BADGE[activeColor].bg} shadow-md`} />
           <div>
@@ -68,7 +79,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </div>
           </div>
           {pendingDrawCount > 0 && (
-            <div className="ml-2 px-2.5 py-1 rounded-xl bg-red-600 text-white font-display font-bold text-xs animate-pulse">
+            <div className="ml-2 px-2.5 py-1 rounded-xl bg-rose-600 text-white font-display font-bold text-xs animate-pulse">
               ACUMULADO +{pendingDrawCount}
             </div>
           )}
@@ -81,7 +92,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             className="p-2.5 rounded-xl kpixel-panel hover:border-kpixel-orange transition-colors"
             title="Silenciar"
           >
-            {audio.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+            {audio.muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
             onClick={onOpenSettings}
@@ -95,7 +106,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               soundFX.play('click');
               returnToMenu();
             }}
-            className="p-2.5 rounded-xl kpixel-panel hover:border-red-500 text-zinc-300 hover:text-red-400 transition-colors"
+            className="p-2.5 rounded-xl kpixel-panel hover:border-rose-500 text-zinc-300 hover:text-rose-400 transition-colors"
             title="Sair para o Menu"
           >
             <LogOut className="w-4 h-4" />
@@ -103,27 +114,37 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
-      {/* Log Visual Discreto (Esquerda) & Botão K-UNO (Direita) */}
+      {/* Log Visual (Esquerda) & Ações do Turno / Botão K-UNO (Direita) */}
       <div className="flex items-end justify-between">
         <div className="hidden md:flex flex-col gap-1.5 max-w-xs">
-          {actionLog.slice(0, 4).map((entry) => (
+          {actionLog.slice(0, 4).map((entry, idx) => (
             <div
               key={entry.id}
-              className="px-3 py-1.5 rounded-xl bg-kpixel-bg/80 border border-white/5 text-xs text-zinc-300 backdrop-blur-sm"
+              style={{ opacity: 1 - idx * 0.18 }}
+              className="px-3.5 py-1.5 rounded-xl bg-kpixel-surface/85 border border-white/10 text-xs font-medium text-zinc-200 backdrop-blur-md flex items-center gap-2"
             >
-              {entry.message}
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  entry.highlightColor === 'orange'
+                    ? 'bg-kpixel-orange'
+                    : entry.highlightColor
+                    ? COLOR_BADGE[entry.highlightColor].bg
+                    : 'bg-zinc-500'
+                }`}
+              />
+              <span className="truncate">{entry.message}</span>
             </div>
           ))}
         </div>
 
-        <div className="flex flex-col items-end gap-2 pointer-events-auto mb-24 md:mb-6">
+        <div className="flex flex-col items-end gap-2.5 pointer-events-auto mb-24 md:mb-4">
           {unprotectedOpponent && localPlayer && (
             <button
               onClick={() => {
                 soundFX.play('special');
                 catchUnprotectedKuno(localPlayer.id, unprotectedOpponent.id);
               }}
-              className="px-4 py-2.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-display font-bold text-xs flex items-center gap-2 shadow-lg animate-bounce"
+              className="px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-display font-bold text-xs flex items-center gap-2 shadow-lg animate-bounce"
             >
               <AlertTriangle className="w-4 h-4" /> DENUNCIAR {unprotectedOpponent.name} (+2)
             </button>
@@ -131,13 +152,33 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
           {showKunoBtn && localPlayer && (
             <button
-              onClick={() => {
-                soundFX.play('kuno');
-                callKuno(localPlayer.id);
-              }}
-              className="px-7 py-4 rounded-3xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xl shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
+              onClick={() => callKuno(localPlayer.id)}
+              className="px-7 py-3.5 rounded-3xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xl shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
             >
               K-UNO!
+            </button>
+          )}
+
+          {/* Ação de Comprar ou Passar a Vez */}
+          {isMyTurn && localPlayer && !hasDrawnThisTurn && (
+            <button
+              onClick={() => drawFromDeck(localPlayer.id)}
+              className="px-4 py-2.5 rounded-2xl kpixel-panel hover:border-kpixel-orange text-white font-display font-bold text-xs flex items-center gap-2 transition-transform hover:scale-105"
+            >
+              <Layers className="w-4 h-4 text-kpixel-orange" />
+              {pendingDrawCount > 0 ? `COMPRAR +${pendingDrawCount}` : 'COMPRAR CARTA'}
+            </button>
+          )}
+
+          {isMyTurn && localPlayer && hasDrawnThisTurn && (
+            <button
+              onClick={() => {
+                soundFX.play('click');
+                passTurn(localPlayer.id);
+              }}
+              className="px-5 py-2.5 rounded-2xl bg-kpixel-surfaceLight hover:bg-kpixel-orange hover:text-black border border-kpixel-orange text-white font-display font-bold text-xs flex items-center gap-2 shadow-kpixel-glow transition-all"
+            >
+              <SkipForward className="w-4 h-4" /> PASSAR A VEZ
             </button>
           )}
         </div>
