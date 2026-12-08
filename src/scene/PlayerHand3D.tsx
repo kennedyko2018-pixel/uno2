@@ -31,16 +31,16 @@ function HandCardItem({
 
   const mid = (total - 1) / 2;
   const offset = index - mid;
-  const spread = Math.min(0.42, 3.2 / Math.max(total, 5));
+  const spread = Math.min(0.44, 3.3 / Math.max(total, 5));
 
   const baseX = offset * spread;
-  const baseY = -Math.abs(offset) * 0.028 + (playable && highlightPlayable ? 0.08 : 0);
-  const baseZ = index * 0.015;
-  const baseRotZ = -offset * 0.055;
+  const baseY = -Math.abs(offset) * 0.03 + (playable && highlightPlayable ? 0.08 : 0);
+  const baseZ = index * 0.016;
+  const baseRotZ = -offset * 0.06;
 
   const { pos, rot, sc } = useSpring({
     pos: hovered
-      ? [baseX, baseY + 0.28, baseZ + 0.2]
+      ? [baseX, baseY + 0.3, baseZ + 0.22]
       : [baseX, baseY, baseZ],
     rot: hovered
       ? [-0.14, 0, baseRotZ * 0.25]
@@ -105,7 +105,7 @@ export function PlayerHand3D() {
   };
 
   return (
-    <group position={[0, 1.32, 2.95]} scale={0.64}>
+    <group position={[0, 1.44, 2.86]} scale={0.62}>
       {localPlayer.hand.map((card, index) => {
         const playable =
           isMyTurn &&
