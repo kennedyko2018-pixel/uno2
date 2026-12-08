@@ -70,8 +70,8 @@ export function isCardPlayable(
 }
 
 /**
- * Permite clicar em QUALQUER carta do mesmo número na mão se pelo menos
- * uma delas combinar com a mesa (ex: mesa Azul, mão tem 7 Azul + 7 Verde -> ambos liberam o combo).
+ * Libera seleção/clique em QUALQUER carta (número ou símbolo) se ela própria
+ * combinar com a mesa OU se existir outra carta com o mesmo valor na mão que combine.
  */
 export function canPlayCardWithCombo(
   card: Card,
@@ -85,12 +85,12 @@ export function canPlayCardWithCombo(
     return true;
   }
 
-  if (rules.enableSameNumberCombo !== false && pendingDrawCount === 0 && isNumberCard(card.value)) {
+  if (rules.enableSameNumberCombo !== false) {
     return hand.some(
       (other) =>
         other.id !== card.id &&
         other.value === card.value &&
-        isCardPlayable(other, topDiscard, activeColor, 0, rules)
+        isCardPlayable(other, topDiscard, activeColor, pendingDrawCount, rules)
     );
   }
 
