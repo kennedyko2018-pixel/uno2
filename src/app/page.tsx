@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useGameStore } from '@/store/useGameStore';
 import { HomeScreen } from '@/components/screens/HomeScreen';
 import { SettingsModal } from '@/components/screens/SettingsModal';
 import { MatchSetupModal } from '@/components/screens/MatchSetupModal';
+import { OnlineLobbyModal } from '@/components/screens/OnlineLobbyModal';
 import { InGameHUD } from '@/components/hud/InGameHUD';
 
 // Importação dinâmica do Canvas 3D para evitar SSR no Three.js
@@ -20,6 +21,16 @@ export default function HomePage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showOnlineLobby, setShowOnlineLobby] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam) {
+      setInviteCode(roomParam.toUpperCase());
+      setShowOnlineLobby(true);
+    }
+  }, []);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-kpixel-bg">
@@ -50,10 +61,18 @@ export default function HomePage() {
               REGRAS & CARTAS EXCLUSIVAS K-UNO
             </h2>
             <ul className="space-y-2.5 text-sm text-zinc-300">
-              <li><strong className="text-white">⌖ +4 Sniper:</strong> Escolhe qualquer jogador da mesa para comprar 4 cartas.</li>
-              <li><strong className="text-white">⛨ K-Shield:</strong> Defende contra +2/+4 acumulados e reflete o golpe invertendo o sentido.</li>
-              <li><strong className="text-white">❖ Descarte em Massa:</strong> Descarta todas as cartas da mesma cor da sua mão de uma só vez.</li>
-              <li><strong className="text-white">Empilhamento & 7-0:</strong> Configuráveis livremente na tela de partida.</li>
+              <li>
+                <strong className="text-white">⌖ +4 Sniper:</strong> Escolhe qualquer jogador da mesa para comprar 4 cartas.
+              </li>
+              <li>
+                <strong className="text-white">⛨ K-Shield:</strong> Defende contra +2/+4 acumulados e reflete o golpe invertendo o sentido.
+              </li>
+              <li>
+                <strong className="text-white">❖ Descarte em Massa:</strong> Descarta todas as cartas da mesma cor da sua mão de uma só vez.
+              </li>
+              <li>
+                <strong className="text-white">Empilhamento & 7-0:</strong> Configuráveis livremente na tela de partida.
+              </li>
             </ul>
             <button
               onClick={() => setShowRules(false)}
@@ -65,22 +84,14 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* O Lobby Online será conectado na Fase 5 */}
       {showOnlineLobby && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="kpixel-panel max-w-md w-full p-6 text-center space-y-4">
-            <h2 className="font-display font-bold text-xl text-kpixel-orange">MULTIPLAYER ONLINE</h2>
-            <p className="text-sm text-zinc-400">
-              Conecte o módulo de Lobby da Fase 5 (`OnlineLobbyModal`) aqui.
-            </p>
-            <button
-              onClick={() => setShowOnlineLobby(false)}
-              className="px-6 py-2 rounded-xl bg-kpixel-orange text-black font-display font-bold text-sm"
-            >
-              FECHAR
-            </button>
-          </div>
-        </div>
+        <OnlineLobbyModal
+          initialCode={inviteCode}
+          onClose={() => {
+            setShowOnlineLobby(false);
+            setInviteCode('');
+          }}
+        />
       )}
     </main>
   );
