@@ -6,7 +6,7 @@ const COLOR_HEX: Record<WildColor, { base: string; dark: string; light: string }
   blue: { base: '#2563EB', dark: '#1E3A8A', light: '#93C5FD' },
   green: { base: '#059669', dark: '#064E3B', light: '#6EE7B7' },
   yellow: { base: '#F59E0B', dark: '#92400E', light: '#FDE68A' },
-  wild: { base: '#18181D', dark: '#09090B', light: '#FF6B00' },
+  wild: { base: '#141419', dark: '#09090B', light: '#FF6B00' },
 };
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -16,7 +16,7 @@ function getCornerText(value: CardValue): string {
     case 'skip': return '⊘';
     case 'reverse': return '⇄';
     case 'draw2': return '+2';
-    case 'wild': return 'W';
+    case 'wild': return ''; // Usa emblema colorido 4 cores
     case 'wild4': return '+4';
     case 'wild_sniper': return '⌖+4';
     case 'k_shield': return '⛨';
@@ -40,6 +40,46 @@ function drawRoundedRect(
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+/** Emblema de 4 cores (Vermelho, Azul, Verde, Amarelo) para Coringas */
+function drawWildQuadWheel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  borderWidth: number
+) {
+  const quadColors = ['#E11D48', '#2563EB', '#059669', '#F59E0B'];
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  quadColors.forEach((qc, idx) => {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.ellipse(0, 0, rx, ry, 0, (idx * Math.PI) / 2, ((idx + 1) * Math.PI) / 2);
+    ctx.closePath();
+    ctx.fillStyle = qc;
+    ctx.fill();
+  });
+
+  // Cruz divisória escura e borda branca limpa
+  ctx.strokeStyle = '#121216';
+  ctx.lineWidth = Math.max(4, borderWidth * 0.55);
+  ctx.beginPath();
+  ctx.moveTo(-rx, 0);
+  ctx.lineTo(rx, 0);
+  ctx.moveTo(0, -ry);
+  ctx.lineTo(0, ry);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.lineWidth = borderWidth;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawColorblindIcon(
@@ -97,7 +137,7 @@ function drawMiniCard(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
-  ctx.shadowColor = 'rgba(0,0,0,0.4)';
+  ctx.shadowColor = 'rgba(0,0,0,0.42)';
   ctx.shadowBlur = 14;
   ctx.shadowOffsetY = 6;
   ctx.fillStyle = '#FFFFFF';
@@ -145,7 +185,7 @@ function drawCenterArt(
     ctx.lineWidth = 18;
     ctx.strokeStyle = '#0A0A0C';
     ctx.strokeText('+4', cx, cy + 135);
-    ctx.fillStyle = '#FF6B00';
+    ctx.fillStyle = '#FFFFFF';
     ctx.fillText('+4', cx, cy + 135);
   } else if (value === 'wild_sniper') {
     ctx.strokeStyle = '#FF6B00';
@@ -181,7 +221,6 @@ function drawCenterArt(
     ctx.strokeStyle = palette.base;
     ctx.lineWidth = 30;
     ctx.lineCap = 'round';
-    // Seta superior
     ctx.beginPath();
     ctx.moveTo(cx - 110, cy - 45);
     ctx.lineTo(cx + 95, cy - 45);
@@ -192,7 +231,7 @@ function drawCenterArt(
     ctx.lineTo(cx + 65, cy + 5);
     ctx.closePath();
     ctx.fill();
-    // Seta inferior
+
     ctx.beginPath();
     ctx.moveTo(cx + 110, cy + 45);
     ctx.lineTo(cx - 95, cy + 45);
@@ -222,13 +261,13 @@ function drawCenterArt(
     drawMiniCard(ctx, cx, cy - 10, 110, 160, 0, palette.dark);
     drawMiniCard(ctx, cx + 60, cy + 15, 110, 160, 0.25, palette.base);
   } else if (value === 'wild') {
-    ctx.font = '900 120px "Space Grotesk", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FF6B00';
-    ctx.fillText('K-UNO', cx, cy);
+    // Oval central vibrante dividido nas 4 cores (sem texto W)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.42);
+    drawWildQuadWheel(ctx, 0, 0, 290, 455, 18);
+    ctx.restore();
   } else {
-    // Números 0 a 9 em destaque colorido dentro do oval branco
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 350px "Space Grotesk", sans-serif';
@@ -250,7 +289,7 @@ export function getCardFrontTexture(
   value: CardValue,
   colorblindMode: boolean
 ): THREE.CanvasTexture {
-  const cacheKey = `front_v2_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
+  const cacheKey = `front_v3_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
@@ -263,11 +302,11 @@ export function getCardFrontTexture(
 
   const palette = COLOR_HEX[color];
 
-  // Fundo completo com a cor da borda laminada (sem cantos transparentes/pretos)
-  ctx.fillStyle = color === 'wild' ? '#1E1E26' : '#F8FAFC';
+  // Borda externa
+  ctx.fillStyle = color === 'wild' ? '#272732' : '#F8FAFC';
   ctx.fillRect(0, 0, W, H);
 
-  // Corpo colorido arredondado interno
+  // Corpo da carta
   const grad = ctx.createLinearGradient(0, 0, W, H);
   grad.addColorStop(0, palette.base);
   grad.addColorStop(1, palette.dark);
@@ -275,25 +314,15 @@ export function getCardFrontTexture(
   drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 68);
   ctx.fill();
 
-  // Brilho radial suave no topo da carta
+  // Brilho suave superior
   const sheen = ctx.createRadialGradient(W * 0.3, H * 0.2, 40, W * 0.5, H * 0.5, W * 0.9);
-  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
   sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = sheen;
   drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 68);
   ctx.fill();
 
-  // Micro-textura halftone K-Pixel Lab discreta
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
-  for (let gx = 76; gx < W - 76; gx += 30) {
-    for (let gy = 76; gy < H - 76; gy += 30) {
-      ctx.beginPath();
-      ctx.arc(gx, gy, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Oval central sólido (branco para cartas coloridas, escuro-neon para coringas)
+  // Oval central
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.42);
@@ -305,29 +334,17 @@ export function getCardFrontTexture(
   ctx.ellipse(0, 0, 310, 480, 0, 0, Math.PI * 2);
   ctx.fillStyle = color === 'wild' ? '#121216' : '#FFFFFF';
   ctx.fill();
-
   if (color === 'wild') {
-    const quadColors = ['#E11D48', '#2563EB', '#059669', '#F59E0B'];
-    quadColors.forEach((qc, idx) => {
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 295, (idx * Math.PI) / 2, ((idx + 1) * Math.PI) / 2);
-      ctx.closePath();
-      ctx.fillStyle = qc;
-      ctx.globalAlpha = 0.26;
-      ctx.fill();
-    });
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 18;
+    ctx.lineWidth = 16;
     ctx.strokeStyle = '#FF6B00';
     ctx.stroke();
   }
   ctx.restore();
 
-  // Arte / Número central
+  // Arte / Símbolo central
   drawCenterArt(ctx, W, H, color, value);
 
-  // Símbolos nos 4 cantos
+  // Cantos (4 posições)
   const cornerText = getCornerText(value);
   const corners = [
     { x: 138, y: 162 },
@@ -348,8 +365,15 @@ export function getCardFrontTexture(
     ctx.save();
     ctx.translate(pos.x, pos.y);
     if (idx >= 2) ctx.rotate(Math.PI);
-    ctx.strokeText(cornerText, 0, 0);
-    ctx.fillText(cornerText, 0, 0);
+
+    if (value === 'wild') {
+      // Mini emblema colorido 4 cores nos cantos em vez de "W"
+      drawWildQuadWheel(ctx, 0, 0, 44, 44, 7);
+    } else {
+      ctx.strokeText(cornerText, 0, 0);
+      ctx.fillText(cornerText, 0, 0);
+    }
+
     if (colorblindMode) {
       drawColorblindIcon(ctx, color, 0, 82, 40);
     }
@@ -365,7 +389,7 @@ export function getCardFrontTexture(
 }
 
 export function getCardBackTexture(): THREE.CanvasTexture {
-  const cacheKey = 'kuno_back_v2';
+  const cacheKey = 'kuno_back_v3';
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
