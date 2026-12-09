@@ -58,6 +58,7 @@ export interface Player {
   difficulty?: BotDifficulty;
   personality?: BotPersonality;
   avatar: AvatarConfig;
+  photoUrl?: string | null;
   hand: Card[];
   hasCalledKuno: boolean;
   animationState: CharacterAnimationState;
