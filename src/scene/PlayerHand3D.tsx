@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -15,6 +16,7 @@ interface HandCardItemProps {
   total: number;
   playable: boolean;
   selected: boolean;
+  isRecentlyDrawn: boolean;
   isJumpInCandidate: boolean;
   onSelectOrPlay: (cardId: string) => void;
 }
@@ -25,6 +27,7 @@ function HandCardItem({
   total,
   playable,
   selected,
+  isRecentlyDrawn,
   isJumpInCandidate,
   onSelectOrPlay,
 }: HandCardItemProps) {
@@ -42,19 +45,33 @@ function HandCardItem({
   const baseZ = index * 0.016;
   const baseRotZ = -offset * 0.06;
 
-  useFrame((_, delta) => {
+  useFrame(({ clock }, delta) => {
     const g = groupRef.current;
     if (!g) return;
 
     const step = Math.min(1, delta * 16);
-    const lifted = selected || hovered;
+    const lifted = selected || hovered || isRecentlyDrawn;
+    const recentBob = isRecentlyDrawn && !selected ? Math.sin(clock.getElapsedTime() * 5.2) * 0.025 : 0;
 
     const targetX = baseX;
-    const targetY = selected ? baseY + 0.34 : hovered ? baseY + 0.26 : baseY;
-    const targetZ = selected ? baseZ + 0.26 : hovered ? baseZ + 0.18 : baseZ;
+    const targetY = selected
+      ? baseY + 0.34
+      : isRecentlyDrawn
+      ? baseY + 0.28 + recentBob
+      : hovered
+      ? baseY + 0.26
+      : baseY;
+    const targetZ = selected
+      ? baseZ + 0.26
+      : isRecentlyDrawn
+      ? baseZ + 0.22
+      : hovered
+      ? baseZ + 0.18
+      : baseZ;
     const targetRotX = lifted ? -0.13 : -0.28;
-    const targetRotZ = selected ? baseRotZ * 0.15 : hovered ? baseRotZ * 0.3 : baseRotZ;
-    const targetScale = selected ? 1.14 : hovered ? 1.1 : 1;
+    const targetRotZ =
+      selected || isRecentlyDrawn ? baseRotZ * 0.15 : hovered ? baseRotZ * 0.3 : baseRotZ;
+    const targetScale = selected ? 1.14 : isRecentlyDrawn ? 1.12 : hovered ? 1.1 : 1;
 
     g.position.x = THREE.MathUtils.lerp(g.position.x, targetX, step);
     g.position.y = THREE.MathUtils.lerp(g.position.y, targetY, step);
@@ -79,7 +96,9 @@ function HandCardItem({
     <group ref={groupRef} position={[baseX, baseY, baseZ]} rotation={[-0.28, 0, baseRotZ]}>
       <Card3D
         card={card}
-        highlighted={selected || (highlightPlayable && (playable || isJumpInCandidate))}
+        highlighted={
+          selected || isRecentlyDrawn || (highlightPlayable && (playable || isJumpInCandidate))
+        }
         onPointerOver={() => {
           setHovered(true);
           document.body.style.cursor = canInteract ? 'pointer' : 'default';
@@ -91,6 +110,14 @@ function HandCardItem({
         onClick={playConfirmation === 'single_click' ? handleTrigger : undefined}
         onDoubleClick={playConfirmation === 'double_click' ? handleTrigger : undefined}
       />
+
+      {isRecentlyDrawn && !selected && (
+        <Html position={[0, 0.62, 0.04]} center>
+          <div className="px-2.5 py-0.5 rounded-full bg-kpixel-orange text-black font-display font-black text-[10px] tracking-wide shadow-kpixel-glow whitespace-nowrap pointer-events-none select-none animate-bounce">
+            NOVA • JOGAR
+          </div>
+        </Html>
+      )}
     </group>
   );
 }
@@ -103,6 +130,7 @@ export function PlayerHand3D() {
   const activeColor = useGameStore((s) => s.activeColor);
   const pendingDrawCount = useGameStore((s) => s.pendingDrawCount);
   const selectedCardIds = useGameStore((s) => s.selectedCardIds);
+  const recentlyDrawnCardId = useGameStore((s) => s.recentlyDrawnCardId);
   const rules = useGameStore((s) => s.rules);
   const handleLocalCardClick = useGameStore((s) => s.handleLocalCardClick);
   const triggerJumpIn = useGameStore((s) => s.triggerJumpIn);
@@ -129,6 +157,7 @@ export function PlayerHand3D() {
     <group position={[0, 1.44, 2.86]} scale={0.62}>
       {localPlayer.hand.map((card, index) => {
         const isSelected = selectedCardIds.includes(card.id);
+        const isRecentlyDrawn = isMyTurn && card.id === recentlyDrawnCardId;
         const matchesSelectionValue = Boolean(firstSelected && firstSelected.value === card.value);
 
         const playable =
@@ -158,6 +187,7 @@ export function PlayerHand3D() {
             total={localPlayer.hand.length}
             playable={playable}
             selected={isSelected}
+            isRecentlyDrawn={isRecentlyDrawn}
             isJumpInCandidate={jumpInOk}
             onSelectOrPlay={handleCardAction}
           />
