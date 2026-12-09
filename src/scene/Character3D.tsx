@@ -10,6 +10,7 @@ import { Card3D } from './Card3D';
 interface Character3DProps {
   player: Player;
   isCurrentTurn: boolean;
+  visualSeat?: number;
 }
 
 const SEAT_TRANSFORM: Record<number, { pos: [number, number, number]; rotY: number }> = {
@@ -27,20 +28,16 @@ function HairMesh({ style, color }: { style: AvatarHairStyle; color: string }) {
   if (style === 'ponytail') {
     return (
       <group>
-        {/* Base superior do cabelo */}
         <mesh position={[0, 0.075, -0.025]} material={mat}>
           <sphereGeometry args={[0.245, 18, 16, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
         </mesh>
-        {/* Franja lateral */}
         <mesh position={[-0.12, 0.14, 0.16]} rotation={[0.3, -0.35, -0.3]} material={mat}>
           <capsuleGeometry args={[0.045, 0.1, 6, 10]} />
         </mesh>
-        {/* Elástico K-Pixel laranja */}
         <mesh position={[0, 0.1, -0.25]} rotation={[0.4, 0, 0]}>
           <torusGeometry args={[0.052, 0.015, 8, 16]} />
           <meshStandardMaterial color="#FF6B00" roughness={0.4} />
         </mesh>
-        {/* Rabo de cavalo / Coque alto */}
         <mesh position={[0, 0.02, -0.32]} rotation={[-0.35, 0, 0]} material={mat}>
           <capsuleGeometry args={[0.075, 0.18, 8, 12]} />
         </mesh>
@@ -112,7 +109,6 @@ function HairMesh({ style, color }: { style: AvatarHairStyle; color: string }) {
     );
   }
 
-  // Default: 'fade' (topete moderno)
   return (
     <group>
       <mesh position={[0, 0.09, -0.02]} material={mat}>
@@ -134,12 +130,10 @@ function OutfitTorso({
 }) {
   return (
     <group>
-      {/* Tronco anatômico (peito mais largo que a cintura) */}
       <mesh position={[0, 1.04, 0]}>
         <cylinderGeometry args={[0.27, 0.22, 0.64, 18]} />
         <meshStandardMaterial color={primaryColor} roughness={0.55} />
       </mesh>
-      {/* Ombros arredondados */}
       <mesh position={[0, 1.32, 0]} rotation={[0, 0, Math.PI / 2]}>
         <capsuleGeometry args={[0.11, 0.4, 8, 14]} />
         <meshStandardMaterial color={primaryColor} roughness={0.55} />
@@ -147,12 +141,10 @@ function OutfitTorso({
 
       {outfit === 'hoodie' && (
         <group>
-          {/* Capuz dobrado na nuca */}
           <mesh position={[0, 1.39, -0.05]} rotation={[Math.PI / 2 + 0.22, 0, 0]}>
             <torusGeometry args={[0.17, 0.055, 10, 18]} />
             <meshStandardMaterial color={primaryColor} roughness={0.62} />
           </mesh>
-          {/* Cordões do moletom */}
           <mesh position={[-0.055, 1.24, 0.245]}>
             <cylinderGeometry args={[0.008, 0.008, 0.16, 6]} />
             <meshStandardMaterial color="#E4E4E7" />
@@ -174,12 +166,10 @@ function OutfitTorso({
 
       {outfit === 'bomber' && (
         <group>
-          {/* Gola canelada escura */}
           <mesh position={[0, 1.39, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.145, 0.036, 10, 18]} />
             <meshStandardMaterial color="#18181D" roughness={0.5} />
           </mesh>
-          {/* Zíper frontal metálico */}
           <mesh position={[0, 1.06, 0.25]}>
             <boxGeometry args={[0.028, 0.56, 0.02]} />
             <meshStandardMaterial color="#18181D" roughness={0.3} metalness={0.5} />
@@ -193,12 +183,10 @@ function OutfitTorso({
 
       {outfit === 'tee' && (
         <group>
-          {/* Gola careca */}
           <mesh position={[0, 1.38, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.135, 0.025, 8, 18]} />
             <meshStandardMaterial color="#18181D" roughness={0.6} />
           </mesh>
-          {/* Emblema K-Pixel Lab no peito */}
           <RoundedBox args={[0.12, 0.07, 0.018]} position={[0.08, 1.22, 0.245]} radius={0.015} smoothness={2}>
             <meshStandardMaterial color="#FF6B00" emissive="#FF6B00" emissiveIntensity={0.35} />
           </RoundedBox>
@@ -208,7 +196,7 @@ function OutfitTorso({
   );
 }
 
-export function Character3D({ player, isCurrentTurn }: Character3DProps) {
+export function Character3D({ player, isCurrentTurn, visualSeat }: Character3DProps) {
   const rootRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
   const rightShoulderRef = useRef<THREE.Group>(null);
@@ -218,7 +206,8 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
   const leftLidRef = useRef<THREE.Mesh>(null);
   const rightLidRef = useRef<THREE.Mesh>(null);
 
-  const transform = SEAT_TRANSFORM[player.seatIndex];
+  const seat = visualSeat ?? player.seatIndex;
+  const transform = SEAT_TRANSFORM[seat];
   if (!transform) return null;
 
   const skinTone = player.avatar.skinTone ?? '#E5B48D';
@@ -247,8 +236,8 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
     let lidSquint = 0.14;
 
     if (state === 'idle') {
-      headRotY = Math.sin(t * 0.85 + player.seatIndex * 1.4) * 0.14;
-      headRotX = 0.06 + Math.sin(t * 1.5 + player.seatIndex) * 0.025;
+      headRotY = Math.sin(t * 0.85 + seat * 1.4) * 0.14;
+      headRotX = 0.06 + Math.sin(t * 1.5 + seat) * 0.025;
       shoulderRotX = -0.32 + Math.sin(t * 1.6) * 0.03;
       forearmRotX = -0.52;
     } else if (state === 'thinking') {
@@ -266,7 +255,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
       browAngle = 0.48;
       lidSquint = 0.52;
       headRotX = -0.14 + Math.sin(t * 26) * 0.06;
-      // Bate a mão na mesa com raiva
       const slam = Math.abs(Math.sin(t * 14));
       shoulderRotX = -1.35 + slam * 0.55;
       forearmRotX = -0.2 - slam * 0.35;
@@ -278,8 +266,7 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
       browAngle = -0.18;
     }
 
-    // Piscada natural periódica (dessincronizada por assento)
-    const blinkPhase = (t + player.seatIndex * 1.73) % 4.3;
+    const blinkPhase = (t + seat * 1.73) % 4.3;
     const isBlinking = blinkPhase > 4.14;
     const targetLidScaleY = isBlinking ? 1.0 : lidSquint;
 
@@ -321,7 +308,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
 
   return (
     <group ref={rootRef} position={transform.pos} rotation={[0, transform.rotY, 0]} scale={0.92}>
-      {/* Cadeira Gamer K-Pixel Lab */}
       <group position={[0, 0.45, -0.16]}>
         <RoundedBox args={[0.76, 0.12, 0.72]} radius={0.05} smoothness={2}>
           <meshStandardMaterial color="#18181D" roughness={0.55} />
@@ -338,32 +324,26 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         </RoundedBox>
       </group>
 
-      {/* Tronco & Roupa */}
       <OutfitTorso
         outfit={outfit}
         primaryColor={player.avatar.primaryColor}
         accentColor={player.avatar.accentColor}
       />
 
-      {/* Pescoço */}
       <mesh position={[0, 1.44, 0.01]}>
         <cylinderGeometry args={[0.085, 0.098, 0.16, 12]} />
         <meshStandardMaterial color={skinTone} roughness={0.5} />
       </mesh>
 
-      {/* Cabeça Esculpida + Rosto Expressivo */}
       <group ref={headRef} position={[0, 1.69, 0.03]}>
-        {/* Crânio */}
         <mesh position={[0, 0.03, 0]}>
           <sphereGeometry args={[0.23, 20, 18]} />
           <meshStandardMaterial color={skinTone} roughness={0.48} />
         </mesh>
-        {/* Mandíbula / Queixo esculpido */}
         <mesh position={[0, -0.095, 0.045]} scale={[0.84, 0.85, 0.88]}>
           <sphereGeometry args={[0.175, 16, 14]} />
           <meshStandardMaterial color={skinTone} roughness={0.48} />
         </mesh>
-        {/* Orelhas */}
         <mesh position={[-0.225, -0.01, -0.01]} scale={[0.45, 0.85, 0.65]}>
           <sphereGeometry args={[0.065, 10, 10]} />
           <meshStandardMaterial color={skinTone} roughness={0.5} />
@@ -372,36 +352,29 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <sphereGeometry args={[0.065, 10, 10]} />
           <meshStandardMaterial color={skinTone} roughness={0.5} />
         </mesh>
-        {/* Nariz sutil */}
         <mesh position={[0, -0.025, 0.225]} rotation={[0.25, 0, 0]}>
           <capsuleGeometry args={[0.022, 0.032, 6, 8]} />
           <meshStandardMaterial color={skinTone} roughness={0.48} />
         </mesh>
 
-        {/* Olhos: Esclera + Íris + Pupila + Brilho + Pálpebra animada */}
         {([-0.082, 0.082] as const).map((eyeX, idx) => (
           <group key={idx} position={[eyeX, 0.028, 0.195]}>
-            {/* Esclera branca */}
             <mesh>
               <sphereGeometry args={[0.042, 12, 12]} />
               <meshStandardMaterial color="#F8FAFC" roughness={0.2} />
             </mesh>
-            {/* Íris colorida */}
             <mesh position={[0, 0, 0.032]}>
               <sphereGeometry args={[0.024, 10, 10]} />
               <meshStandardMaterial color={eyeColor} roughness={0.2} />
             </mesh>
-            {/* Pupila */}
             <mesh position={[0, 0, 0.044]}>
               <sphereGeometry args={[0.013, 8, 8]} />
               <meshStandardMaterial color="#0A0A0C" roughness={0.1} />
             </mesh>
-            {/* Brilho especular */}
             <mesh position={[0.008, 0.01, 0.052]}>
               <sphereGeometry args={[0.006, 6, 6]} />
               <meshBasicMaterial color="#FFFFFF" />
             </mesh>
-            {/* Pálpebra superior */}
             <mesh
               ref={idx === 0 ? leftLidRef : rightLidRef}
               position={[0, 0.028, 0.018]}
@@ -413,7 +386,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           </group>
         ))}
 
-        {/* Sobrancelhas articuladas */}
         <RoundedBox
           ref={leftBrowRef}
           args={[0.09, 0.024, 0.026]}
@@ -433,7 +405,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           <meshStandardMaterial color={hairColor} roughness={0.7} />
         </RoundedBox>
 
-        {/* Boca expressiva conforme o estado */}
         <group position={[0, -0.105, 0.195]}>
           {animState === 'angry' ? (
             <group>
@@ -462,10 +433,8 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           )}
         </group>
 
-        {/* Cabelo do Avatar */}
         <HairMesh style={hairStyle} color={hairColor} />
 
-        {/* Acessórios */}
         {player.avatar.accessory === 'visor' && (
           <RoundedBox args={[0.38, 0.09, 0.14]} position={[0, 0.032, 0.18]} radius={0.04} smoothness={2}>
             <meshStandardMaterial
@@ -525,7 +494,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
           </group>
         )}
 
-        {/* Indicador de raiva */}
         {animState === 'angry' && (
           <mesh position={[0.18, 0.28, 0.1]}>
             <octahedronGeometry args={[0.065, 0]} />
@@ -534,7 +502,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         )}
       </group>
 
-      {/* Braço Direito Articulado (Ombro -> Cotovelo -> Antebraço -> Mão com dedos) */}
       <group ref={rightShoulderRef} position={[0.32, 1.3, 0.04]}>
         <mesh position={[0, -0.14, 0]}>
           <capsuleGeometry args={[0.072, 0.22, 6, 12]} />
@@ -548,7 +515,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
               roughness={0.5}
             />
           </mesh>
-          {/* Pulso & Mão com dedos */}
           <group position={[0, -0.26, 0.02]}>
             <RoundedBox args={[0.085, 0.075, 0.055]} radius={0.025} smoothness={1}>
               <meshStandardMaterial color={skinTone} roughness={0.48} />
@@ -560,7 +526,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         </group>
       </group>
 
-      {/* Braço Esquerdo Articulado segurando o leque de cartas */}
       <group position={[-0.32, 1.3, 0.04]} rotation={[-0.55, 0.28, 0.14]}>
         <mesh position={[0, -0.14, 0]}>
           <capsuleGeometry args={[0.072, 0.22, 6, 12]} />
@@ -574,7 +539,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
               roughness={0.5}
             />
           </mesh>
-          {/* Mão esquerda envolvendo o leque */}
           <group position={[0, -0.25, 0.02]}>
             <RoundedBox args={[0.09, 0.075, 0.06]} radius={0.025} smoothness={1}>
               <meshStandardMaterial color={skinTone} roughness={0.48} />
@@ -586,7 +550,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         </group>
       </group>
 
-      {/* Leque de cartas na mão do personagem */}
       <group position={[0, 1.12, 0.5]} rotation={[0.24, Math.PI, 0]} scale={0.44}>
         {Array.from({ length: visibleCardsCount }).map((_, idx) => {
           const mid = (visibleCardsCount - 1) / 2;
@@ -602,7 +565,6 @@ export function Character3D({ player, isCurrentTurn }: Character3DProps) {
         })}
       </group>
 
-      {/* Tag de Nome e Balão */}
       <Html position={[0, 2.34, 0]} center>
         <div className="flex flex-col items-center gap-1.5 pointer-events-none select-none">
           {(player.speechBubble || animState === 'thinking') && (
