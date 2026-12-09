@@ -29,39 +29,77 @@ const THEME_MATERIALS: Record<TableTheme, { top: string; roughness: number }> = 
 };
 
 const PILE_SCALE = 1.12;
-const DECK_X = -0.68;
-const DISCARD_X = 0.68;
+const DECK_X = -0.74;
+const DISCARD_X = 0.74;
+const DISCARD_BASE_Y = 0.906;
+const DISCARD_STEP_Y = CARD_THICKNESS * PILE_SCALE + 0.009;
+const TOP_CARD_TILT = 0.085;
+const TOP_CARD_CLEARANCE =
+  (CARD_HEIGHT * PILE_SCALE * 0.5) * Math.sin(TOP_CARD_TILT) +
+  CARD_THICKNESS * PILE_SCALE +
+  0.022;
 
 const SEAT_COORDS: Record<number, [number, number, number]> = {
-  0: [0, 1.2, 2.7],
-  1: [-2.8, 1.35, 0],
-  2: [0, 1.35, -2.8],
-  3: [2.8, 1.35, 0],
+  0: [0, 1.24, 2.7],
+  1: [-2.8, 1.38, 0],
+  2: [0, 1.38, -2.8],
+  3: [2.8, 1.38, 0],
 };
 
-function FlyingCardsLayer({ mySeatIndex }: { mySeatIndex: number }) {
+function FlyingCardsLayer({
+  mySeatIndex,
+  landingY,
+}: {
+  mySeatIndex: number;
+  landingY: number;
+}) {
   const flyingCards = useGameStore((s) => s.flyingCards);
   const groupRefs = useRef<Record<string, THREE.Group | null>>({});
+  const localStartRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const activeIds = new Set(flyingCards.map((fc) => fc.id));
+    Object.keys(localStartRef.current).forEach((id) => {
+      if (!activeIds.has(id)) {
+        delete localStartRef.current[id];
+      }
+    });
+  }, [flyingCards]);
 
   useFrame(() => {
-    const now = Date.now();
+    const now = performance.now();
+
     flyingCards.forEach((fc) => {
       const mesh = groupRefs.current[fc.id];
       if (!mesh) return;
 
-      const t = Math.min(1, (now - fc.startedAt) / fc.durationMs);
+      if (localStartRef.current[fc.id] === undefined) {
+        localStartRef.current[fc.id] = now;
+      }
+
+      const duration = Math.max(180, fc.durationMs || 380);
+      const rawT = (now - localStartRef.current[fc.id]) / duration;
+
+      // Oculta imediatamente ao concluir para nunca ficar congelada dentro da pilha
+      if (rawT >= 0.98) {
+        mesh.visible = false;
+        return;
+      }
+
+      mesh.visible = true;
+      const t = Math.max(0, Math.min(1, rawT));
       const ease = 1 - Math.pow(1 - t, 3);
 
       const start =
         fc.fromSeat === 'deck'
-          ? [DECK_X, 0.98, 0]
-          : SEAT_COORDS[(fc.fromSeat - mySeatIndex + 4) % 4] ?? [0, 1.2, 0];
+          ? [DECK_X, 1.08, 0]
+          : SEAT_COORDS[(fc.fromSeat - mySeatIndex + 4) % 4] ?? [0, 1.24, 0];
       const end =
         fc.toSeat === 'discard'
-          ? [DISCARD_X, 1.04, 0]
-          : SEAT_COORDS[(fc.toSeat - mySeatIndex + 4) % 4] ?? [0, 1.2, 0];
+          ? [DISCARD_X, landingY + 0.06, 0]
+          : SEAT_COORDS[(fc.toSeat - mySeatIndex + 4) % 4] ?? [0, 1.24, 0];
 
-      const arcHeight = Math.sin(t * Math.PI) * 0.85;
+      const arcHeight = Math.sin(t * Math.PI) * 0.92;
       mesh.position.set(
         THREE.MathUtils.lerp(start[0], end[0], ease),
         THREE.MathUtils.lerp(start[1], end[1], ease) + arcHeight,
@@ -202,13 +240,22 @@ export function Table3D() {
     Boolean(localPlayer) &&
     players[currentTurnIndex]?.id === localPlayer?.id;
 
-  const visibleDiscards = discardPile.slice(-10);
+  const visibleDiscards = discardPile.slice(-8);
   const deckHeight = Math.max(0.035, Math.min(0.18, drawPile.length * 0.0022));
+  const topDiscardWorldY =
+    DISCARD_BASE_Y +
+    Math.max(0, visibleDiscards.length - 1) * DISCARD_STEP_Y +
+    TOP_CARD_CLEARANCE;
 
   return (
     <group position={[0, 0, 0]}>
       <pointLight position={[0, 2.55, 0.55]} intensity={1.85} distance={6.5} color="#FFF9F2" />
-      <pointLight ref={centerAccentLightRef} position={[DISCARD_X, 1.55, 0]} intensity={0.95} distance={3.6} />
+      <pointLight
+        ref={centerAccentLightRef}
+        position={[DISCARD_X, 1.55, 0]}
+        intensity={0.95}
+        distance={3.6}
+      />
 
       <mesh position={[0, 0.4, 0]}>
         <cylinderGeometry args={[0.9, 1.35, 0.8, 28]} />
@@ -309,8 +356,9 @@ export function Table3D() {
         ))}
       </group>
 
+      {/* Monte de Compras */}
       <group
-        position={[DECK_X, 0.89 + deckHeight / 2, 0]}
+        position={[DECK_X, 0.892 + deckHeight / 2, 0]}
         onClick={(e) => {
           if (canDrawNow && localPlayer) {
             e.stopPropagation();
@@ -331,34 +379,38 @@ export function Table3D() {
         <Card3D
           faceDown
           scale={PILE_SCALE}
-          position={[0, deckHeight / 2 + 0.005, 0]}
+          position={[0, deckHeight / 2 + (CARD_THICKNESS * PILE_SCALE) / 2 + 0.006, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           highlighted={canDrawNow}
         />
       </group>
 
-      <group position={[DISCARD_X, 0.902, 0]}>
+      {/* Pilha de Descarte com espaçamento físico real e topo sem invasão */}
+      <group position={[DISCARD_X, DISCARD_BASE_Y, 0]}>
         {visibleDiscards.map((card, idx) => {
           const isTop = idx === visibleDiscards.length - 1;
-          const baseY = idx * (CARD_THICKNESS + 0.002);
+          const rotSeed = card.discardRotation ?? 0;
+          const baseY = idx * DISCARD_STEP_Y;
+          const jitterX = isTop ? 0 : Math.sin(rotSeed * 5.3) * 0.025;
+          const jitterZ = isTop ? 0 : Math.cos(rotSeed * 4.1) * 0.025;
 
           return (
             <Card3D
               key={card.id}
               card={card}
               scale={PILE_SCALE}
-              position={[0, isTop ? baseY + 0.095 : baseY, 0]}
+              position={[jitterX, isTop ? baseY + TOP_CARD_CLEARANCE : baseY, jitterZ]}
               rotation={
                 isTop
-                  ? [-Math.PI / 2 + 0.16, 0, (card.discardRotation ?? 0) * 0.45]
-                  : [-Math.PI / 2, 0, card.discardRotation ?? 0]
+                  ? [-Math.PI / 2 + TOP_CARD_TILT, 0, rotSeed * 0.25]
+                  : [-Math.PI / 2, 0, rotSeed * 0.85]
               }
             />
           );
         })}
       </group>
 
-      <FlyingCardsLayer mySeatIndex={mySeatIndex} />
+      <FlyingCardsLayer mySeatIndex={mySeatIndex} landingY={topDiscardWorldY} />
     </group>
   );
 }
