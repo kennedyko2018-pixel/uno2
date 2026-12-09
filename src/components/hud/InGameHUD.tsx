@@ -37,15 +37,24 @@ const COLOR_BADGE: Record<CardColor, { label: string; bg: string; ring: string }
 
 function getMiniCardSymbol(value: CardValue): string {
   switch (value) {
-    case 'skip': return '⊘';
-    case 'reverse': return '⇄';
-    case 'draw2': return '+2';
-    case 'wild': return '✦';
-    case 'wild4': return '+4';
-    case 'wild_sniper': return '⌖4';
-    case 'k_shield': return '⛨';
-    case 'mass_discard': return '❖';
-    default: return value;
+    case 'skip':
+      return '⊘';
+    case 'reverse':
+      return '⇄';
+    case 'draw2':
+      return '+2';
+    case 'wild':
+      return '✦';
+    case 'wild4':
+      return '+4';
+    case 'wild_sniper':
+      return '⌖4';
+    case 'k_shield':
+      return '⛨';
+    case 'mass_discard':
+      return '❖';
+    default:
+      return value;
   }
 }
 
@@ -89,7 +98,8 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   const localPlayer = players.find((p) => p.id === localPlayerId);
   const currentPlayer = players[currentTurnIndex];
   const topDiscard = discardPile[discardPile.length - 1];
-  const isMyTurn = phase === 'playing' && Boolean(localPlayer) && currentPlayer?.id === localPlayer?.id;
+  const isMyTurn =
+    phase === 'playing' && Boolean(localPlayer) && currentPlayer?.id === localPlayer?.id;
 
   const selectedCards: Card[] =
     localPlayer && selectedCardIds.length > 0
@@ -99,7 +109,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
       : [];
 
   const recentlyDrawnCard =
-    localPlayer && recentlyDrawnCardId
+    isMyTurn && localPlayer && recentlyDrawnCardId
       ? localPlayer.hand.find((c) => c.id === recentlyDrawnCardId) ?? null
       : null;
 
@@ -138,8 +148,9 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   const winner = players.find((p) => p.id === winnerId);
   const didLocalWin = Boolean(winner && winner.id === localPlayerId);
 
-  const localPressedNine =
-    Boolean(localPlayer && nineChallenge?.pressedPlayerIds.includes(localPlayer.id));
+  const localPressedNine = Boolean(
+    localPlayer && nineChallenge?.pressedPlayerIds.includes(localPlayer.id)
+  );
   const nineLoser = nineChallenge?.loserId
     ? players.find((p) => p.id === nineChallenge.loserId)
     : null;
@@ -152,12 +163,36 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
       ? `${COLOR_BADGE[topDiscard.color].bg} border-white`
       : `${activeBadge.bg} border-white`;
 
+  // Impede que avisos privados de compra de outro jogador online vazem para a sua tela
+  const showPlayableDrawnNotice = Boolean(
+    turnNotice &&
+      turnNotice.variant === 'playable_drawn' &&
+      isMyTurn &&
+      localPlayer &&
+      recentlyDrawnCard &&
+      selectedCards.length === 0
+  );
+
+  const showStandardTurnNotice = Boolean(
+    turnNotice &&
+      turnNotice.variant !== 'playable_drawn' &&
+      isMyTurn &&
+      selectedCards.length === 0
+  );
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-6">
+      {/* Brilho sutil nas bordas quando é SUA VEZ */}
+      {isMyTurn && (
+        <div className="fixed inset-0 pointer-events-none border-2 border-kpixel-orange/35 shadow-[inset_0_0_48px_rgba(255,107,0,0.16)] transition-opacity" />
+      )}
+
       {/* Barra Superior */}
       <div className="flex items-start justify-between gap-4">
         <div
-          className={`kpixel-panel px-3.5 py-2.5 flex items-center gap-3.5 pointer-events-auto border-2 ${activeBadge.ring}`}
+          className={`kpixel-panel px-3.5 py-2.5 flex items-center gap-3.5 pointer-events-auto border-2 transition-all ${
+            isMyTurn ? 'border-kpixel-orange shadow-kpixel-glow' : activeBadge.ring
+          }`}
         >
           {topDiscard && (
             <div
@@ -183,14 +218,21 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
           <div>
             <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display flex items-center gap-2">
-              <span>{isMyTurn ? 'SUA VEZ' : `VEZ DE ${currentPlayer?.name ?? ''}`}</span>
+              {isMyTurn ? (
+                <span className="px-2 py-0.5 rounded-full bg-kpixel-orange text-black font-black text-[10px] inline-flex items-center gap-1 animate-pulse">
+                  <span className="w-1.5 h-1.5 rounded-full bg-black" />
+                  SUA VEZ
+                </span>
+              ) : (
+                <span>VEZ DE {currentPlayer?.name ?? ''}</span>
+              )}
               {onlineRoomCode && (
                 <span className="px-1.5 py-0.5 rounded bg-kpixel-orange/20 text-kpixel-orange font-bold text-[10px] inline-flex items-center gap-1">
                   <Globe className="w-2.5 h-2.5" /> {onlineRoomCode}
                 </span>
               )}
             </div>
-            <div className="font-display font-bold text-sm flex items-center gap-2">
+            <div className="font-display font-bold text-sm flex items-center gap-2 mt-0.5">
               <span className={`w-3 h-3 rounded-full ${activeBadge.bg} shadow-md`} />
               <span>Cor Ativa: {activeBadge.label}</span>
             </div>
@@ -247,56 +289,56 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
-      {/* AVISO INTELIGENTE DE TURNO */}
-      {turnNotice && selectedCards.length === 0 && (
+      {/* AVISO INTELIGENTE DE TURNO (isolado estritamente para o jogador local) */}
+      {showPlayableDrawnNotice && turnNotice && localPlayer && recentlyDrawnCard && (
         <div className="fixed top-20 md:top-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[92vw]">
-          {turnNotice.variant === 'playable_drawn' && isMyTurn && localPlayer ? (
-            <div className="kpixel-panel border-2 border-kpixel-orange px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-kpixel-glow">
-              <div className="flex items-center gap-2 text-xs md:text-sm font-display font-bold text-white">
-                <Sparkles className="w-4 h-4 text-kpixel-orange shrink-0" />
-                <span>{turnNotice.message}</span>
-              </div>
+          <div className="kpixel-panel border-2 border-kpixel-orange px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-kpixel-glow">
+            <div className="flex items-center gap-2 text-xs md:text-sm font-display font-bold text-white">
+              <Sparkles className="w-4 h-4 text-kpixel-orange shrink-0" />
+              <span>{turnNotice.message}</span>
+            </div>
 
-              <div className="flex items-center gap-2">
-                {recentlyDrawnCard && (
-                  <button
-                    onClick={() => handleLocalCardClick(recentlyDrawnCard.id)}
-                    className="px-4 py-2 rounded-xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xs flex items-center gap-1.5 shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    JOGAR {getCardLabel(recentlyDrawnCard.value).toUpperCase()}
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    soundFX.play('click');
-                    passTurn(localPlayer.id);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-kpixel-surfaceLight hover:bg-white/15 border border-white/20 text-white font-display font-bold text-xs flex items-center gap-1.5 transition-colors"
-                >
-                  <SkipForward className="w-3.5 h-3.5 text-kpixel-orange" />
-                  PASSAR A VEZ
-                </button>
-              </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => handleLocalCardClick(recentlyDrawnCard.id)}
+                className="px-4 py-2 rounded-xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xs flex items-center gap-1.5 shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
+              >
+                <Send className="w-3.5 h-3.5" />
+                JOGAR {getCardLabel(recentlyDrawnCard.value).toUpperCase()}
+              </button>
+              <button
+                onClick={() => {
+                  soundFX.play('click');
+                  passTurn(localPlayer.id);
+                }}
+                className="px-4 py-2 rounded-xl bg-kpixel-surfaceLight hover:bg-white/15 border border-white/20 text-white font-display font-bold text-xs flex items-center gap-1.5 transition-colors"
+              >
+                <SkipForward className="w-3.5 h-3.5 text-kpixel-orange" />
+                PASSAR A VEZ
+              </button>
             </div>
-          ) : (
-            <div
-              className={`kpixel-panel px-5 py-3 flex items-center gap-3 border-2 shadow-2xl ${
-                turnNotice.variant === 'auto_draw'
-                  ? 'border-kpixel-orange text-white shadow-kpixel-glow'
-                  : 'border-rose-500/80 text-zinc-100'
-              }`}
-            >
-              {turnNotice.variant === 'auto_draw' ? (
-                <Layers className="w-5 h-5 text-kpixel-orange animate-bounce shrink-0" />
-              ) : (
-                <SkipForward className="w-5 h-5 text-rose-400 animate-pulse shrink-0" />
-              )}
-              <span className="font-display font-bold text-xs md:text-sm tracking-wide">
-                {turnNotice.message}
-              </span>
-            </div>
-          )}
+          </div>
+        </div>
+      )}
+
+      {showStandardTurnNotice && turnNotice && (
+        <div className="fixed top-20 md:top-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[92vw]">
+          <div
+            className={`kpixel-panel px-5 py-3 flex items-center gap-3 border-2 shadow-2xl ${
+              turnNotice.variant === 'auto_draw'
+                ? 'border-kpixel-orange text-white shadow-kpixel-glow'
+                : 'border-rose-500/80 text-zinc-100'
+            }`}
+          >
+            {turnNotice.variant === 'auto_draw' ? (
+              <Layers className="w-5 h-5 text-kpixel-orange animate-bounce shrink-0" />
+            ) : (
+              <SkipForward className="w-5 h-5 text-rose-400 animate-pulse shrink-0" />
+            )}
+            <span className="font-display font-bold text-xs md:text-sm tracking-wide">
+              {turnNotice.message}
+            </span>
+          </div>
         </div>
       )}
 
