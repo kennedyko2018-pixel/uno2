@@ -51,6 +51,7 @@ function CameraRig() {
 
 export function KunoCanvas() {
   const players = useGameStore((s) => s.players);
+  const localPlayerId = useGameStore((s) => s.localPlayerId);
   const currentTurnIndex = useGameStore((s) => s.currentTurnIndex);
   const phase = useGameStore((s) => s.phase);
   const winnerId = useGameStore((s) => s.winnerId);
@@ -58,6 +59,9 @@ export function KunoCanvas() {
 
   const dpr: [number, number] =
     graphics.performanceMode || graphics.quality !== 'high' ? [1, 1] : [1, 1.25];
+
+  const localPlayer = players.find((p) => p.id === localPlayerId);
+  const mySeatIndex = localPlayer?.seatIndex ?? 0;
 
   return (
     <div className="fixed inset-0 z-0 bg-kpixel-bg">
@@ -74,7 +78,6 @@ export function KunoCanvas() {
         <color attach="background" args={['#0A0A0C']} />
         <fog attach="fog" args={['#0A0A0C', 9, 22]} />
 
-        {/* Iluminação de estúdio direta (custo zero de FBO/Shader extra) */}
         <hemisphereLight args={['#FFF5EB', '#18181D', 0.95]} />
         <directionalLight position={[2, 7, 3]} intensity={1.45} color="#FFF8F0" />
         <pointLight position={[-4, 3, -3]} intensity={1.2} color="#FF6B00" distance={14} />
@@ -84,14 +87,18 @@ export function KunoCanvas() {
 
         {phase !== 'menu' &&
           players
-            .filter((p) => p.seatIndex !== 0)
-            .map((opponent) => (
-              <Character3D
-                key={opponent.id}
-                player={opponent}
-                isCurrentTurn={players[currentTurnIndex]?.id === opponent.id}
-              />
-            ))}
+            .filter((p) => p.id !== localPlayerId)
+            .map((opponent) => {
+              const visualSeat = (opponent.seatIndex - mySeatIndex + 4) % 4;
+              return (
+                <Character3D
+                  key={opponent.id}
+                  player={opponent}
+                  visualSeat={visualSeat}
+                  isCurrentTurn={players[currentTurnIndex]?.id === opponent.id}
+                />
+              );
+            })}
 
         <PlayerHand3D />
 
@@ -106,7 +113,6 @@ export function KunoCanvas() {
           />
         )}
 
-        {/* Sombra calculada 1 única vez (frames={1}) */}
         {graphics.dynamicShadows && (
           <ContactShadows
             frames={1}
