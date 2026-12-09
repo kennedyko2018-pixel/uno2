@@ -13,6 +13,10 @@ import {
   PlusCircle,
   AlertCircle,
   Loader2,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  Link2,
 } from 'lucide-react';
 import { BotDifficulty, GameRules, RulePreset, TableTheme } from '@/types/game';
 import { AVATAR_PRESETS, RULE_PRESETS } from '@/engine/deck';
@@ -34,6 +38,75 @@ interface OnlineLobbyModalProps {
   onClose: () => void;
 }
 
+const RULE_TOGGLES: {
+  key: keyof Pick<
+    GameRules,
+    | 'enableKunoCards'
+    | 'enableSameNumberCombo'
+    | 'enableNineRule'
+    | 'stacking'
+    | 'sevenZero'
+    | 'drawUntilPlayable'
+    | 'jumpIn'
+    | 'manualKunoCall'
+  >;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    key: 'enableKunoCards',
+    label: 'Cartas Exclusivas K-UNO',
+    desc: '+4 Sniper, K-Shield e Descarte em Massa',
+  },
+  {
+    key: 'enableSameNumberCombo',
+    label: 'Combo de Cartas Iguais',
+    desc: 'Baixar várias cartas do mesmo número/símbolo juntas',
+  },
+  {
+    key: 'enableNineRule',
+    label: 'Regra do 9 (Bate na Mesa)',
+    desc: 'Último a apertar o botão do 9 compra cartas',
+  },
+  {
+    key: 'stacking',
+    label: 'Empilhar +2 e +4',
+    desc: 'Permite rebater compras acumuladas',
+  },
+  {
+    key: 'sevenZero',
+    label: 'Regra do 7-0',
+    desc: '7 troca de mão com alguém; 0 gira todas as mãos',
+  },
+  {
+    key: 'drawUntilPlayable',
+    label: 'Comprar até ter jogável',
+    desc: 'Compra cartas seguidas até achar uma que sirva',
+  },
+  {
+    key: 'jumpIn',
+    label: 'Cortar fora da vez (Jump-In)',
+    desc: 'Jogar carta idêntica (cor + valor) a qualquer momento',
+  },
+  {
+    key: 'manualKunoCall',
+    label: 'Gritar K-UNO obrigatório',
+    desc: 'Quem esquecer com 1 carta pode ser denunciado (+2)',
+  },
+];
+
+function summarizeRules(r: GameRules): string[] {
+  const tags: string[] = [];
+  if (r.enableKunoCards) tags.push('Cartas K-UNO');
+  if (r.enableSameNumberCombo) tags.push('Combos');
+  if (r.enableNineRule) tags.push('Regra do 9');
+  if (r.stacking) tags.push('Empilhar +2/+4');
+  if (r.sevenZero) tags.push('7-0');
+  if (r.drawUntilPlayable) tags.push(`Comprar até ${r.maxDrawLimit}`);
+  if (r.jumpIn) tags.push('Corte (Jump-In)');
+  return tags;
+}
+
 export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModalProps) {
   const profile = useProfileStore();
   const startOnlineHostMatch = useGameStore((s) => s.startOnlineHostMatch);
@@ -44,6 +117,7 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
   const [tab, setTab] = useState<'create' | 'join'>(normalizedInitialCode ? 'join' : 'create');
   const [joinCodeInput, setJoinCodeInput] = useState(normalizedInitialCode);
   const [rules, setRules] = useState<GameRules>(RULE_PRESETS.kuno);
+  const [showCustomRules, setShowCustomRules] = useState(false);
   const [tableTheme, setTableTheme] = useState<TableTheme>('kpixel_studio');
   const [fillWithBots, setFillWithBots] = useState(true);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('strategic');
@@ -53,7 +127,7 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
   const [isHost, setIsHost] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<'code' | 'link' | null>(null);
 
   const hasEnteredMatchRef = useRef(false);
   const firebaseReady = isFirebaseConfigured();
@@ -91,6 +165,15 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
     return () => unsub();
   }, [roomCode, isHost, joinOnlineGuestMatch, onClose]);
 
+  const toggleRuleFlag = (key: (typeof RULE_TOGGLES)[number]['key']) => {
+    soundFX.play('click');
+    setRules((prev) => ({
+      ...prev,
+      preset: 'custom',
+      [key]: !prev[key],
+    }));
+  };
+
   const handleClose = async () => {
     soundFX.play('click');
     if (roomCode && !hasEnteredMatchRef.current) {
@@ -108,7 +191,8 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
         profile.name,
         profile.avatarId,
         rules,
-        tableTheme
+        tableTheme,
+        profile.photoUrl
       );
       setIsHost(true);
       setRoomCode(code);
@@ -129,7 +213,12 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
     setLoading(true);
     try {
       soundFX.play('click');
-      const { code, room } = await joinOnlineRoom(clean, profile.name, profile.avatarId);
+      const { code, room } = await joinOnlineRoom(
+        clean,
+        profile.name,
+        profile.avatarId,
+        profile.photoUrl
+      );
       const myUid = getLocalPlayerUid();
       setIsHost(room.hostUid === myUid);
       setRoomCode(code);
@@ -169,14 +258,25 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
   const handleCopyCode = () => {
     if (!roomCode) return;
     navigator.clipboard?.writeText(roomCode).catch(() => {});
-    setCopied(true);
+    setCopiedMode('code');
     soundFX.play('click');
-    setTimeout(() => setCopied(false), 1800);
+    setTimeout(() => setCopiedMode(null), 1800);
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!roomCode) return;
+    const url = `${window.location.origin}?room=${roomCode}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedMode('link');
+    soundFX.play('click');
+    setTimeout(() => setCopiedMode(null), 1800);
   };
 
   const connectedPlayers = roomData
     ? Object.values(roomData.players ?? {}).sort((a, b) => a.seatIndex - b.seatIndex)
     : [];
+
+  const activeRoomRules = roomData?.rules ?? rules;
 
   return (
     <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
@@ -190,7 +290,7 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto kpixel-scroll">
+        <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto kpixel-scroll">
           {!firebaseReady && (
             <div className="p-4 rounded-2xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -211,7 +311,7 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
 
           {roomCode ? (
             <div className="space-y-5">
-              <div className="p-4 rounded-2xl bg-kpixel-bg border border-kpixel-orange/40 flex items-center justify-between gap-4">
+              <div className="p-4 rounded-2xl bg-kpixel-bg border border-kpixel-orange/40 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display">
                     CÓDIGO DA SALA
@@ -220,20 +320,48 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
                     {roomCode}
                   </div>
                 </div>
-                <button
-                  onClick={handleCopyCode}
-                  className="px-4 py-2.5 rounded-xl bg-kpixel-surfaceLight hover:border-kpixel-orange border border-kpixel-border font-display font-bold text-xs flex items-center gap-2"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-400" /> COPIADO!
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4 text-kpixel-orange" /> COPIAR
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleCopyCode}
+                    className="px-3.5 py-2.5 rounded-xl bg-kpixel-surfaceLight hover:border-kpixel-orange border border-kpixel-border font-display font-bold text-xs flex items-center gap-1.5"
+                  >
+                    {copiedMode === 'code' ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400" /> COPIADO!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-kpixel-orange" /> CÓDIGO
+                      </>
+                    )}
+                  </button>
+                  <button
+                    onClick={handleCopyInviteLink}
+                    className="px-3.5 py-2.5 rounded-xl bg-kpixel-surfaceLight hover:border-kpixel-orange border border-kpixel-border font-display font-bold text-xs flex items-center gap-1.5"
+                  >
+                    {copiedMode === 'link' ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400" /> LINK!
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-4 h-4 text-kpixel-orange" /> CONVITE
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Resumo das regras ativas na sala */}
+              <div className="flex flex-wrap gap-1.5">
+                {summarizeRules(activeRoomRules).map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2.5 py-1 rounded-lg bg-kpixel-bg border border-white/10 text-[11px] font-display font-semibold text-zinc-300"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
 
               <div className="space-y-2.5">
@@ -262,12 +390,20 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className="w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
-                            style={{ backgroundColor: avatar ? avatar.primaryColor : '#272730' }}
-                          >
-                            {p ? p.name.slice(0, 2).toUpperCase() : seat + 1}
-                          </div>
+                          {p?.photoUrl ? (
+                            <img
+                              src={p.photoUrl}
+                              alt={p.name}
+                              className="w-8 h-8 rounded-full object-cover border border-kpixel-orange/60 shrink-0"
+                            />
+                          ) : (
+                            <div
+                              className="w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
+                              style={{ backgroundColor: avatar ? avatar.primaryColor : '#272730' }}
+                            >
+                              {p ? p.name.slice(0, 2).toUpperCase() : seat + 1}
+                            </div>
+                          )}
                           <div className="truncate">
                             <div className="text-sm font-display font-bold truncate">
                               {p ? p.name : fillWithBots ? 'Bot (Auto)' : 'Vaga Livre'}
@@ -352,9 +488,16 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
               {tab === 'create' ? (
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
-                      Preset de Regras
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                        Preset de Regras
+                      </label>
+                      {rules.preset === 'custom' && (
+                        <span className="px-2 py-0.5 rounded-full bg-kpixel-orange/20 text-kpixel-orange font-display font-bold text-[10px]">
+                          PERSONALIZADO
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
@@ -365,17 +508,91 @@ export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModal
                       ).map(([key, label]) => (
                         <button
                           key={key}
-                          onClick={() => setRules(RULE_PRESETS[key])}
-                          className={`py-2.5 rounded-xl font-display font-bold text-xs uppercase border ${
+                          onClick={() => {
+                            soundFX.play('click');
+                            setRules(RULE_PRESETS[key]);
+                          }}
+                          className={`py-2.5 rounded-xl font-display font-bold text-xs uppercase border transition-colors ${
                             rules.preset === key
                               ? 'bg-kpixel-orange text-black border-kpixel-orange'
-                              : 'bg-kpixel-bg text-zinc-300 border-kpixel-border'
+                              : 'bg-kpixel-bg text-zinc-300 border-kpixel-border hover:border-white/25'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  {/* Personalização individual das regras */}
+                  <div className="rounded-2xl bg-kpixel-bg border border-kpixel-border overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.play('click');
+                        setShowCustomRules((v) => !v);
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between text-xs font-display font-bold text-zinc-200 hover:text-kpixel-orange transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <SlidersHorizontal className="w-4 h-4 text-kpixel-orange" />
+                        PERSONALIZAR REGRAS DA PARTIDA
+                      </span>
+                      {showCustomRules ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {showCustomRules && (
+                      <div className="px-4 pb-4 pt-1 space-y-2 border-t border-white/10">
+                        {RULE_TOGGLES.map((item) => (
+                          <label
+                            key={item.key}
+                            className="flex items-center justify-between gap-3 py-1.5 cursor-pointer"
+                          >
+                            <div>
+                              <div className="text-xs font-display font-bold text-zinc-100">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-zinc-400">{item.desc}</div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(rules[item.key])}
+                              onChange={() => toggleRuleFlag(item.key)}
+                              className="w-4 h-4 accent-kpixel-orange shrink-0"
+                            />
+                          </label>
+                        ))}
+
+                        {rules.drawUntilPlayable && (
+                          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+                            <span className="text-xs text-zinc-300 font-display font-semibold">
+                              Limite máximo de compras seguidas
+                            </span>
+                            <select
+                              value={rules.maxDrawLimit}
+                              onChange={(e) =>
+                                setRules((prev) => ({
+                                  ...prev,
+                                  preset: 'custom',
+                                  maxDrawLimit: Number(e.target.value),
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-kpixel-surface border border-kpixel-border text-xs text-white"
+                            >
+                              {[3, 5, 8, 12].map((n) => (
+                                <option key={n} value={n}>
+                                  {n} cartas
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
