@@ -42,9 +42,16 @@ export interface StartMatchConfig {
   customPlayers?: Player[];
 }
 
+export interface TurnNotice {
+  message: string;
+  variant: 'auto_draw' | 'auto_pass' | 'playable_drawn';
+}
+
 interface GameStore extends GameStateSnapshot {
   localCardsPlayedCount: number;
   hasDrawnThisTurn: boolean;
+  recentlyDrawnCardId: string | null;
+  turnNotice: TurnNotice | null;
   startMatch: (config: StartMatchConfig) => void;
   returnToMenu: () => void;
   handleLocalCardClick: (cardId: string) => void;
@@ -64,12 +71,20 @@ interface GameStore extends GameStateSnapshot {
 }
 
 let botTimeoutId: ReturnType<typeof setTimeout> | null = null;
+let autoTurnTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let nineBotTimeouts: ReturnType<typeof setTimeout>[] = [];
 
 function clearScheduledBot() {
   if (botTimeoutId) {
     clearTimeout(botTimeoutId);
     botTimeoutId = null;
+  }
+}
+
+function clearAutoTurnTimer() {
+  if (autoTurnTimeoutId) {
+    clearTimeout(autoTurnTimeoutId);
+    autoTurnTimeoutId = null;
   }
 }
 
@@ -80,6 +95,7 @@ function clearNineTimers() {
 
 function clearAllTimers() {
   clearScheduledBot();
+  clearAutoTurnTimer();
   clearNineTimers();
 }
 
@@ -116,14 +132,8 @@ const INITIAL_STATE: GameStateSnapshot = {
 };
 
 export const useGameStore = create<GameStore>((set, get) => {
-  const scheduleBotTurnIfNeeded = () => {
-    clearScheduledBot();
+  const scheduleBotTurn = (currentPlayer: Player) => {
     const state = get();
-    if (state.phase !== 'playing') return;
-
-    const currentPlayer = state.players[state.currentTurnIndex];
-    if (!currentPlayer || !currentPlayer.isBot) return;
-
     const topDiscard = state.discardPile[state.discardPile.length - 1];
     const botSpeed = useSettingsStore.getState().gameplay.botSpeed;
 
@@ -164,6 +174,71 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, decision.thinkingMs);
   };
 
+  /**
+   * Orquestra o início de cada turno:
+   * - Se for Bot: agenda jogada da IA.
+   * - Se for Humano: verifica se há cartas jogáveis. Caso não haja nenhuma
+   *   (sem defesa contra +2/+4 ou sem carta normal), exibe aviso e compra em ~900ms.
+   */
+  const scheduleTurnFlowIfNeeded = () => {
+    clearScheduledBot();
+    clearAutoTurnTimer();
+
+    const state = get();
+    if (state.phase !== 'playing') return;
+
+    const currentPlayer = state.players[state.currentTurnIndex];
+    if (!currentPlayer) return;
+
+    if (currentPlayer.isBot) {
+      scheduleBotTurn(currentPlayer);
+      return;
+    }
+
+    if (state.hasDrawnThisTurn) return;
+
+    const topDiscard = state.discardPile[state.discardPile.length - 1];
+    if (!topDiscard) return;
+
+    const playableCards = currentPlayer.hand.filter((c) =>
+      canPlayCardWithCombo(
+        c,
+        currentPlayer.hand,
+        topDiscard,
+        state.activeColor,
+        state.pendingDrawCount,
+        state.rules
+      )
+    );
+
+    if (playableCards.length === 0) {
+      const noticeMessage =
+        state.pendingDrawCount > 0
+          ? `Você não tem cartas jogáveis contra +${state.pendingDrawCount} — comprando automaticamente...`
+          : 'Você não tem cartas jogáveis — comprando automaticamente...';
+
+      set({
+        turnNotice: {
+          message: noticeMessage,
+          variant: 'auto_draw',
+        },
+      });
+
+      const expectedPlayerId = currentPlayer.id;
+      autoTurnTimeoutId = setTimeout(() => {
+        const fresh = get();
+        if (
+          fresh.phase !== 'playing' ||
+          fresh.hasDrawnThisTurn ||
+          fresh.players[fresh.currentTurnIndex]?.id !== expectedPlayerId
+        ) {
+          return;
+        }
+        get().drawFromDeck(expectedPlayerId);
+      }, 900);
+    }
+  };
+
   const triggerAngryReaction = (targetId: string, shakeIntensity = 0.25, customQuote?: string) => {
     soundFX.play('angry');
     set((s) => ({
@@ -202,6 +277,8 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     set((s) => ({
       phase: 'nine_challenge',
+      turnNotice: null,
+      recentlyDrawnCardId: null,
       nineChallenge: {
         id: challengeId,
         nineCount,
@@ -234,7 +311,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     });
   };
 
-  /** Resolve 1 ou várias cartas jogadas (números ou símbolos repetidos) */
   const resolvePlayedCards = (
     playerId: string,
     cardsToPlay: Card[],
@@ -242,6 +318,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     targetPlayerId?: string
   ) => {
     if (cardsToPlay.length === 0) return;
+    clearAutoTurnTimer();
+
     const state = get();
     const playerIdx = state.players.findIndex((p) => p.id === playerId);
     if (playerIdx === -1) return;
@@ -304,7 +382,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     if (topCard.value === 'reverse') {
       if (updatedPlayers.length === 2) {
-        stepCount = 2; // Em 2 jogadores, volta para quem jogou
+        stepCount = 2;
       } else if (count % 2 === 1) {
         nextDirection = (state.direction * -1) as 1 | -1;
       }
@@ -429,6 +507,8 @@ export const useGameStore = create<GameStore>((set, get) => {
       pendingTargetCards: null,
       pendingTargetAction: null,
       hasDrawnThisTurn: false,
+      recentlyDrawnCardId: null,
+      turnNotice: null,
       discardPile: [...s.discardPile, ...decoratedDiscards],
       lastActionBy: playerId,
       winnerId: hasWon ? playerId : null,
@@ -475,12 +555,12 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: s.phase === 'round_over' ? 'round_over' : 'playing',
         currentTurnIndex: nextTurnIdx,
       }));
-      scheduleBotTurnIfNeeded();
+      scheduleTurnFlowIfNeeded();
     }, waitMs);
   };
 
-  /** Despacha cartas já validadas do jogador local (abrindo cor/alvo se necessário) */
   const dispatchLocalCards = (player: Player, cards: Card[]) => {
+    clearAutoTurnTimer();
     const state = get();
     const topCard = cards[cards.length - 1];
 
@@ -489,6 +569,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: 'choosing_color',
         pendingWildCards: cards,
         selectedCardIds: [],
+        turnNotice: null,
+        recentlyDrawnCardId: null,
       });
       return;
     }
@@ -499,6 +581,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingTargetCards: cards,
         pendingTargetAction: 'swap_hand',
         selectedCardIds: [],
+        turnNotice: null,
+        recentlyDrawnCardId: null,
       });
       return;
     }
@@ -510,6 +594,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     ...INITIAL_STATE,
     localCardsPlayedCount: 0,
     hasDrawnThisTurn: false,
+    recentlyDrawnCardId: null,
+    turnNotice: null,
 
     startMatch: ({ playerCount, botDifficulty, rules, tableTheme, customPlayers }) => {
       clearAllTimers();
@@ -568,20 +654,26 @@ export const useGameStore = create<GameStore>((set, get) => {
         tableTheme,
         localCardsPlayedCount: 0,
         hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        turnNotice: null,
         actionLog: [makeLog('Partida iniciada! Boa sorte.', 'orange')],
       });
+
+      // Se a mão inicial já vier sem cartas jogáveis, aciona o aviso + compra automática
+      scheduleTurnFlowIfNeeded();
     },
 
     returnToMenu: () => {
       clearAllTimers();
-      set({ ...INITIAL_STATE, phase: 'menu', hasDrawnThisTurn: false });
+      set({
+        ...INITIAL_STATE,
+        phase: 'menu',
+        hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        turnNotice: null,
+      });
     },
 
-    /**
-     * Clique direto em uma carta na mão 3D do jogador local:
-     * - Se tem 2+ cartas do mesmo número ou símbolo na mão -> entra em modo de seleção múltipla.
-     * - Se é carta única daquele valor -> joga direto com 1 clique.
-     */
     handleLocalCardClick: (cardId) => {
       const state = get();
       if (state.phase !== 'playing') return;
@@ -593,14 +685,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       const topDiscard = state.discardPile[state.discardPile.length - 1];
       if (!card || !topDiscard) return;
 
-      // Verifica se já está selecionada -> desmarca
       if (state.selectedCardIds.includes(cardId)) {
         soundFX.play('click');
         set({ selectedCardIds: state.selectedCardIds.filter((id) => id !== cardId) });
         return;
       }
 
-      // Verifica se já existe seleção de mesmo valor -> adiciona à seleção!
       if (state.selectedCardIds.length > 0) {
         const firstSelected = currentPlayer.hand.find((c) => c.id === state.selectedCardIds[0]);
         if (firstSelected && firstSelected.value === card.value) {
@@ -610,7 +700,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
-      // Começando nova jogada/seleção com esta carta
       if (
         !canPlayCardWithCombo(
           card,
@@ -624,7 +713,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Quantas cartas do mesmo valor (número OU símbolo) existem na mão?
       const sameValueCards = currentPlayer.hand.filter((c) => c.value === card.value);
 
       if (state.rules.enableSameNumberCombo !== false && sameValueCards.length > 1) {
@@ -633,7 +721,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Carta única daquele valor -> joga na hora!
       dispatchLocalCards(currentPlayer, [card]);
     },
 
@@ -646,7 +733,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!firstSelected) return;
 
       const allSame = player.hand.filter((c) => c.value === firstSelected.value);
-      // Mantém a ordem já selecionada e acrescenta as demais
       const rest = allSame.filter((c) => !state.selectedCardIds.includes(c.id)).map((c) => c.id);
       soundFX.play('click');
       set({ selectedCardIds: [...state.selectedCardIds, ...rest] });
@@ -671,7 +757,6 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       if (selectedCards.length === 0) return;
 
-      // Pelo menos 1 carta selecionada precisa combinar com a mesa atual
       const hasValidBase = selectedCards.some((c) =>
         isCardPlayable(c, topDiscard, state.activeColor, state.pendingDrawCount, state.rules)
       );
@@ -680,7 +765,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       dispatchLocalCards(player, selectedCards);
     },
 
-    /** Usado pelos Bots (e chamadas programáticas) */
     playCard: (playerId, cardId, chosenColor, targetPlayerId) => {
       const state = get();
       if (state.phase !== 'playing') return;
@@ -705,7 +789,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Bot também faz combo de números e símbolos repetidos (exceto gastar 2 Coringas à toa)
       if (
         currentPlayer.isBot &&
         state.rules.enableSameNumberCombo !== false &&
@@ -759,6 +842,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     drawFromDeck: (playerId) => {
+      clearAutoTurnTimer();
       const state = get();
       if (state.phase !== 'playing' || state.hasDrawnThisTurn) return;
 
@@ -809,6 +893,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         new Set([...(player.knownMissingColors ?? []), state.activeColor])
       ).slice(-2);
 
+      // Verifica se a carta comprada (em compra normal ou estratégica) serve na mesa atual
       const playableDrawnCard = !wasPenaltyDraw
         ? drawn.find((c) => isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules))
         : undefined;
@@ -832,6 +917,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         discardPile,
         pendingDrawCount: 0,
         selectedCardIds: [],
+        turnNotice: null,
+        recentlyDrawnCardId: null,
         flyingCards: flyingAnim ? [...s.flyingCards, flyingAnim] : s.flyingCards,
         players: s.players.map((p) =>
           p.id === playerId
@@ -854,10 +941,18 @@ export const useGameStore = create<GameStore>((set, get) => {
       }));
 
       setTimeout(() => {
+        // Caso 1: Carta comprada SERVE -> mantém o turno com destaque na carta e opção de passar a vez
         if (playableDrawnCard) {
           set((s) => ({
             phase: 'playing',
             hasDrawnThisTurn: true,
+            recentlyDrawnCardId: !player.isBot ? playableDrawnCard.id : null,
+            turnNotice: !player.isBot
+              ? {
+                  message: `Você comprou ${getCardLabel(playableDrawnCard.value)}! Jogue a carta destacada ou passe a vez.`,
+                  variant: 'playable_drawn',
+                }
+              : null,
             flyingCards: flyingAnim
               ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
               : s.flyingCards,
@@ -887,10 +982,43 @@ export const useGameStore = create<GameStore>((set, get) => {
           return;
         }
 
+        // Caso 2: Jogador humano comprou carta que NÃO serve (compra normal/estratégica) -> avisa e passa em ~1000ms
+        if (!player.isBot && !wasPenaltyDraw) {
+          set((s) => ({
+            phase: 'animating',
+            hasDrawnThisTurn: true,
+            recentlyDrawnCardId: null,
+            turnNotice: {
+              message: 'Carta não jogável — passando a vez...',
+              variant: 'auto_pass',
+            },
+            flyingCards: flyingAnim
+              ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
+              : s.flyingCards,
+            players: s.players.map((p) =>
+              p.id === playerId ? { ...p, animationState: 'idle' } : p
+            ),
+          }));
+
+          autoTurnTimeoutId = setTimeout(() => {
+            set((s) => ({
+              phase: s.phase === 'round_over' ? 'round_over' : 'playing',
+              currentTurnIndex: nextTurnIdx,
+              hasDrawnThisTurn: false,
+              turnNotice: null,
+            }));
+            scheduleTurnFlowIfNeeded();
+          }, 1000);
+          return;
+        }
+
+        // Caso 3: Bot ou punição (+2/+4) -> passa o turno imediatamente após a animação
         set((s) => ({
           phase: 'playing',
           currentTurnIndex: nextTurnIdx,
           hasDrawnThisTurn: false,
+          recentlyDrawnCardId: null,
+          turnNotice: null,
           flyingCards: flyingAnim
             ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
             : s.flyingCards,
@@ -898,11 +1026,12 @@ export const useGameStore = create<GameStore>((set, get) => {
             p.id === playerId ? { ...p, animationState: 'idle' } : p
           ),
         }));
-        scheduleBotTurnIfNeeded();
+        scheduleTurnFlowIfNeeded();
       }, 560);
     },
 
     passTurn: (playerId) => {
+      clearAutoTurnTimer();
       const state = get();
       if (state.phase !== 'playing' || !state.hasDrawnThisTurn) return;
       const playerIdx = state.players.findIndex((p) => p.id === playerId);
@@ -912,10 +1041,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       set((s) => ({
         currentTurnIndex: nextTurnIdx,
         hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        turnNotice: null,
         selectedCardIds: [],
         actionLog: [makeLog(`${s.players[playerIdx].name} passou a vez.`), ...s.actionLog].slice(0, 12),
       }));
-      scheduleBotTurnIfNeeded();
+      scheduleTurnFlowIfNeeded();
     },
 
     pressNineButton: (playerId) => {
@@ -992,7 +1123,7 @@ export const useGameStore = create<GameStore>((set, get) => {
               p.speechBubble === 'Bati!' ? { ...p, speechBubble: null } : p
             ),
           }));
-          scheduleBotTurnIfNeeded();
+          scheduleTurnFlowIfNeeded();
         }, 1350);
         return;
       }
@@ -1069,8 +1200,13 @@ export const useGameStore = create<GameStore>((set, get) => {
       const topDiscard = state.discardPile[state.discardPile.length - 1];
       if (!card || !topDiscard || !canJumpIn(card, topDiscard, state.rules)) return;
 
-      clearScheduledBot();
-      set({ currentTurnIndex: playerIdx, selectedCardIds: [] });
+      clearAllTimers();
+      set({
+        currentTurnIndex: playerIdx,
+        selectedCardIds: [],
+        turnNotice: null,
+        recentlyDrawnCardId: null,
+      });
       resolvePlayedCards(playerId, [card]);
     },
 
