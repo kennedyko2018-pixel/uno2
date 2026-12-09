@@ -142,6 +142,7 @@ export function normalizeSyncedGameState(raw: Partial<SyncedGameState>): SyncedG
 
   const players: Player[] = rawPlayers.map((p) => ({
     ...p,
+    photoUrl: p.photoUrl ?? null,
     hand: Array.isArray(p.hand) ? p.hand : [],
     knownMissingColors: Array.isArray(p.knownMissingColors) ? p.knownMissingColors : [],
     speechBubble: p.speechBubble ?? null,
@@ -188,7 +189,8 @@ export async function createOnlineRoom(
   hostName: string,
   avatarId: string,
   rules: GameRules,
-  tableTheme: TableTheme
+  tableTheme: TableTheme,
+  photoUrl?: string | null
 ): Promise<{ code: string; uid: string }> {
   const db = requireDb();
   const uid = getLocalPlayerUid();
@@ -198,6 +200,7 @@ export async function createOnlineRoom(
     uid,
     name: hostName.trim() || 'Host',
     avatarId,
+    photoUrl: photoUrl ?? null,
     seatIndex: 0,
     isHost: true,
     joinedAt: Date.now(),
@@ -222,7 +225,8 @@ export async function createOnlineRoom(
 export async function joinOnlineRoom(
   rawCode: string,
   playerName: string,
-  avatarId: string
+  avatarId: string,
+  photoUrl?: string | null
 ): Promise<{ code: string; uid: string; room: OnlineRoomData }> {
   const db = requireDb();
   const code = rawCode.trim().toUpperCase();
@@ -238,9 +242,23 @@ export async function joinOnlineRoom(
   const room = snap.val() as OnlineRoomData;
   const playersMap = room.players ?? {};
 
-  // Reconexão se o jogador já estiver na sala
+  // Reconexão se o jogador já estiver na sala (atualizando nome/avatar/foto recentes)
   if (playersMap[uid]) {
-    return { code, uid, room };
+    const updatedMe: RoomPlayer = {
+      ...playersMap[uid],
+      name: playerName.trim() || playersMap[uid].name,
+      avatarId,
+      photoUrl: photoUrl !== undefined ? photoUrl : playersMap[uid].photoUrl ?? null,
+    };
+    await set(ref(db, `rooms/${code}/players/${uid}`), stripUndefined(updatedMe));
+    return {
+      code,
+      uid,
+      room: {
+        ...room,
+        players: { ...playersMap, [uid]: updatedMe },
+      },
+    };
   }
 
   if (room.status !== 'waiting') {
@@ -258,6 +276,7 @@ export async function joinOnlineRoom(
     uid,
     name: playerName.trim() || `Jogador ${availableSeat + 1}`,
     avatarId,
+    photoUrl: photoUrl ?? null,
     seatIndex: availableSeat,
     isHost: false,
     joinedAt: Date.now(),
