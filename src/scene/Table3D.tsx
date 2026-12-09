@@ -39,7 +39,7 @@ const SEAT_COORDS: Record<number, [number, number, number]> = {
   3: [2.8, 1.35, 0],
 };
 
-function FlyingCardsLayer() {
+function FlyingCardsLayer({ mySeatIndex }: { mySeatIndex: number }) {
   const flyingCards = useGameStore((s) => s.flyingCards);
   const groupRefs = useRef<Record<string, THREE.Group | null>>({});
 
@@ -53,9 +53,13 @@ function FlyingCardsLayer() {
       const ease = 1 - Math.pow(1 - t, 3);
 
       const start =
-        fc.fromSeat === 'deck' ? [DECK_X, 0.98, 0] : SEAT_COORDS[fc.fromSeat] ?? [0, 1.2, 0];
+        fc.fromSeat === 'deck'
+          ? [DECK_X, 0.98, 0]
+          : SEAT_COORDS[(fc.fromSeat - mySeatIndex + 4) % 4] ?? [0, 1.2, 0];
       const end =
-        fc.toSeat === 'discard' ? [DISCARD_X, 1.04, 0] : SEAT_COORDS[fc.toSeat] ?? [0, 1.2, 0];
+        fc.toSeat === 'discard'
+          ? [DISCARD_X, 1.04, 0]
+          : SEAT_COORDS[(fc.toSeat - mySeatIndex + 4) % 4] ?? [0, 1.2, 0];
 
       const arcHeight = Math.sin(t * Math.PI) * 0.85;
       mesh.position.set(
@@ -91,7 +95,9 @@ export function Table3D() {
   const tableTheme = useGameStore((s) => s.tableTheme);
   const phase = useGameStore((s) => s.phase);
   const players = useGameStore((s) => s.players);
+  const localPlayerId = useGameStore((s) => s.localPlayerId);
   const currentTurnIndex = useGameStore((s) => s.currentTurnIndex);
+  const hasDrawnThisTurn = useGameStore((s) => s.hasDrawnThisTurn);
   const drawFromDeck = useGameStore((s) => s.drawFromDeck);
   const tableReflections = useSettingsStore((s) => s.graphics.tableReflections);
 
@@ -106,7 +112,6 @@ export function Table3D() {
   const shockwaveMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const centerAccentLightRef = useRef<THREE.PointLight>(null);
 
-  // Refs mutáveis para interpolação contínua sem alocações por frame
   const targetLedColor = useMemo(() => new THREE.Color(LED_COLORS.red), []);
   const targetRimColor = useMemo(() => new THREE.Color(RIM_TINT_COLORS.red), []);
   const currentLedColor = useMemo(() => new THREE.Color(LED_COLORS.red), []);
@@ -166,7 +171,6 @@ export function Table3D() {
       arrowRingRef.current.rotation.y -= direction * dt * 0.72;
     }
 
-    // Pulso constante ao redor da pilha de descarte
     if (discardPulseMeshRef.current && discardPulseMatRef.current) {
       const pulse = 1 + Math.sin(t * 3.8) * 0.055;
       discardPulseMeshRef.current.scale.set(pulse, pulse, 1);
@@ -174,7 +178,6 @@ export function Table3D() {
       discardPulseMatRef.current.opacity = 0.55 + Math.sin(t * 3.8) * 0.22;
     }
 
-    // Onda expansiva luminosa ao trocar de cor (Coringa/+4 ou troca de cor)
     if (shockwaveMeshRef.current && shockwaveMatRef.current) {
       if (shockwaveProgressRef.current < 1) {
         shockwaveProgressRef.current = Math.min(1, shockwaveProgressRef.current + dt * 1.6);
@@ -191,36 +194,27 @@ export function Table3D() {
     }
   });
 
-  const localPlayer = players.find((p) => !p.isBot);
-  const isMyTurn =
-    phase === 'playing' && localPlayer && players[currentTurnIndex]?.id === localPlayer.id;
+  const localPlayer = players.find((p) => p.id === localPlayerId);
+  const mySeatIndex = localPlayer?.seatIndex ?? 0;
+  const canDrawNow =
+    phase === 'playing' &&
+    !hasDrawnThisTurn &&
+    Boolean(localPlayer) &&
+    players[currentTurnIndex]?.id === localPlayer?.id;
 
   const visibleDiscards = discardPile.slice(-10);
   const deckHeight = Math.max(0.035, Math.min(0.18, drawPile.length * 0.0022));
 
   return (
     <group position={[0, 0, 0]}>
-      {/* Iluminação dedicada ao centro da mesa para nitidez máxima da carta */}
-      <pointLight
-        position={[0, 2.55, 0.55]}
-        intensity={1.85}
-        distance={6.5}
-        color="#FFF9F2"
-      />
-      <pointLight
-        ref={centerAccentLightRef}
-        position={[DISCARD_X, 1.55, 0]}
-        intensity={0.95}
-        distance={3.6}
-      />
+      <pointLight position={[0, 2.55, 0.55]} intensity={1.85} distance={6.5} color="#FFF9F2" />
+      <pointLight ref={centerAccentLightRef} position={[DISCARD_X, 1.55, 0]} intensity={0.95} distance={3.6} />
 
-      {/* Pedestal da Mesa */}
       <mesh position={[0, 0.4, 0]}>
         <cylinderGeometry args={[0.9, 1.35, 0.8, 28]} />
         <meshStandardMaterial color="#0F0F14" roughness={0.6} metalness={0.3} />
       </mesh>
 
-      {/* Tampo Principal */}
       <mesh position={[0, 0.82, 0]}>
         <cylinderGeometry args={[2.56, 2.6, 0.14, 56]} />
         <meshStandardMaterial
@@ -230,7 +224,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Borda Estofada Externa tingida dinamicamente pela Cor Ativa */}
       <mesh position={[0, 0.87, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[2.6, 0.125, 18, 56]} />
         <meshStandardMaterial
@@ -241,7 +234,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Anel LED Principal Robusto (Cor Ativa) */}
       <mesh position={[0, 0.905, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[2.45, 0.046, 14, 64]} />
         <meshStandardMaterial
@@ -253,7 +245,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Faixa Luminosa Interna no Tampo */}
       <mesh position={[0, 0.894, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.86, 1.93, 64]} />
         <meshStandardMaterial
@@ -267,7 +258,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Onda Expansiva Luminosa na Troca de Cor */}
       <mesh
         ref={shockwaveMeshRef}
         position={[0, 0.912, 0]}
@@ -284,7 +274,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Anel Luminoso Pulsante ao Redor da Pilha de Descarte */}
       <mesh
         ref={discardPulseMeshRef}
         position={[DISCARD_X, 0.896, 0]}
@@ -300,7 +289,6 @@ export function Table3D() {
         />
       </mesh>
 
-      {/* Setas Direcionais Giratórias em Alto Contraste */}
       <group ref={arrowRingRef} position={[0, 0.906, 0]}>
         {[0, Math.PI].map((angle, idx) => (
           <group key={idx} rotation={[0, angle, 0]}>
@@ -321,17 +309,16 @@ export function Table3D() {
         ))}
       </group>
 
-      {/* Monte de Compras 3D (escala 1.12) */}
       <group
         position={[DECK_X, 0.89 + deckHeight / 2, 0]}
         onClick={(e) => {
-          if (isMyTurn && localPlayer) {
+          if (canDrawNow && localPlayer) {
             e.stopPropagation();
             drawFromDeck(localPlayer.id);
           }
         }}
         onPointerOver={() => {
-          if (isMyTurn) document.body.style.cursor = 'pointer';
+          if (canDrawNow) document.body.style.cursor = 'pointer';
         }}
         onPointerOut={() => {
           document.body.style.cursor = 'default';
@@ -346,11 +333,10 @@ export function Table3D() {
           scale={PILE_SCALE}
           position={[0, deckHeight / 2 + 0.005, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
-          highlighted={Boolean(isMyTurn)}
+          highlighted={canDrawNow}
         />
       </group>
 
-      {/* Pilha de Descarte 3D (escala 1.12 + carta do topo inclinada para a câmera) */}
       <group position={[DISCARD_X, 0.902, 0]}>
         {visibleDiscards.map((card, idx) => {
           const isTop = idx === visibleDiscards.length - 1;
@@ -372,7 +358,7 @@ export function Table3D() {
         })}
       </group>
 
-      <FlyingCardsLayer />
+      <FlyingCardsLayer mySeatIndex={mySeatIndex} />
     </group>
   );
 }
