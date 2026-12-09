@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { CardValue, WildColor } from '@/types/game';
 
-const COLOR_HEX: Record<WildColor, { base: string; dark: string }> = {
-  red: { base: '#E11D48', dark: '#881337' },
-  blue: { base: '#2563EB', dark: '#1E3A8A' },
-  green: { base: '#059669', dark: '#064E3B' },
-  yellow: { base: '#F59E0B', dark: '#92400E' },
-  wild: { base: '#141419', dark: '#09090B' },
+const COLOR_HEX: Record<WildColor, { base: string; dark: string; accent: string }> = {
+  red: { base: '#E11D48', dark: '#881337', accent: '#FDA4AF' },
+  blue: { base: '#2563EB', dark: '#1E3A8A', accent: '#93C5FD' },
+  green: { base: '#059669', dark: '#064E3B', accent: '#6EE7B7' },
+  yellow: { base: '#F59E0B', dark: '#92400E', accent: '#FDE68A' },
+  wild: { base: '#141419', dark: '#09090B', accent: '#FF6B00' },
 };
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -63,8 +63,8 @@ function drawWildQuadWheel(
     ctx.fill();
   });
 
-  ctx.strokeStyle = '#121216';
-  ctx.lineWidth = Math.max(2, borderWidth * 0.55);
+  ctx.strokeStyle = '#0A0A0C';
+  ctx.lineWidth = Math.max(3, borderWidth * 0.6);
   ctx.beginPath();
   ctx.moveTo(-rx, 0);
   ctx.lineTo(rx, 0);
@@ -91,7 +91,7 @@ function drawColorblindIcon(
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = '#0A0A0C';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 3;
   ctx.beginPath();
 
   if (color === 'red') {
@@ -135,11 +135,15 @@ function drawMiniCard(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 5;
   ctx.fillStyle = '#FFFFFF';
-  drawRoundedRect(ctx, -w / 2 - 4, -h / 2 - 4, w + 8, h + 8, 11);
+  drawRoundedRect(ctx, -w / 2 - 6, -h / 2 - 6, w + 12, h + 12, 16);
   ctx.fill();
+  ctx.shadowBlur = 0;
   ctx.fillStyle = fill;
-  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 8);
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 12);
   ctx.fill();
   ctx.restore();
 }
@@ -158,120 +162,177 @@ function drawCenterArt(
   ctx.save();
 
   if (value === 'draw2') {
-    drawMiniCard(ctx, cx - 28, cy + 12, 68, 100, -0.22, palette.base);
-    drawMiniCard(ctx, cx + 28, cy - 12, 68, 100, 0.16, palette.base);
-    ctx.font = '900 60px "Space Grotesk", sans-serif';
+    drawMiniCard(ctx, cx - 44, cy + 16, 98, 146, -0.22, palette.base);
+    drawMiniCard(ctx, cx + 44, cy - 18, 98, 146, 0.16, palette.base);
+    ctx.font = '900 104px "Space Grotesk", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 8;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 22;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeText('+2', cx, cy + 92);
+    ctx.lineWidth = 12;
     ctx.strokeStyle = '#0A0A0C';
-    ctx.strokeText('+2', cx, cy + 60);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('+2', cx, cy + 60);
+    ctx.strokeText('+2', cx, cy + 92);
+    ctx.fillStyle = palette.base;
+    ctx.fillText('+2', cx, cy + 92);
   } else if (value === 'wild4') {
-    drawMiniCard(ctx, cx - 40, cy + 18, 58, 85, -0.32, '#E11D48');
-    drawMiniCard(ctx, cx - 12, cy - 12, 58, 85, -0.1, '#2563EB');
-    drawMiniCard(ctx, cx + 15, cy + 15, 58, 85, 0.12, '#059669');
-    drawMiniCard(ctx, cx + 40, cy - 10, 58, 85, 0.3, '#F59E0B');
-    ctx.font = '900 64px "Space Grotesk", sans-serif';
+    drawMiniCard(ctx, cx - 64, cy + 26, 84, 126, -0.32, '#E11D48');
+    drawMiniCard(ctx, cx - 20, cy - 22, 84, 126, -0.1, '#2563EB');
+    drawMiniCard(ctx, cx + 24, cy + 22, 84, 126, 0.12, '#059669');
+    drawMiniCard(ctx, cx + 64, cy - 16, 84, 126, 0.3, '#F59E0B');
+    ctx.font = '900 112px "Space Grotesk", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 9;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 18;
     ctx.strokeStyle = '#0A0A0C';
-    ctx.strokeText('+4', cx, cy + 68);
+    ctx.strokeText('+4', cx, cy + 104);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('+4', cx, cy + 68);
+    ctx.fillText('+4', cx, cy + 104);
   } else if (value === 'wild_sniper') {
     ctx.strokeStyle = '#FF6B00';
-    ctx.lineWidth = 11;
+    ctx.lineWidth = 18;
     ctx.beginPath();
-    ctx.arc(cx, cy - 10, 65, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 16, 98, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx - 88, cy - 10);
-    ctx.lineTo(cx + 88, cy - 10);
-    ctx.moveTo(cx, cy - 98);
-    ctx.lineTo(cx, cy + 78);
+    ctx.moveTo(cx - 134, cy - 16);
+    ctx.lineTo(cx + 134, cy - 16);
+    ctx.moveTo(cx, cy - 150);
+    ctx.lineTo(cx, cy + 118);
     ctx.stroke();
-    ctx.font = '900 58px "Space Grotesk", sans-serif';
+    ctx.font = '900 96px "Space Grotesk", sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 8;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 16;
     ctx.strokeStyle = '#0A0A0C';
-    ctx.strokeText('+4', cx, cy + 80);
+    ctx.strokeText('+4', cx, cy + 118);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('+4', cx, cy + 80);
+    ctx.fillText('+4', cx, cy + 118);
   } else if (value === 'skip') {
-    ctx.strokeStyle = palette.base;
-    ctx.lineWidth = 17;
+    ctx.strokeStyle = '#0A0A0C';
+    ctx.lineWidth = 34;
     ctx.beginPath();
-    ctx.arc(cx, cy, 68, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 102, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx - 48, cy - 48);
-    ctx.lineTo(cx + 48, cy + 48);
+    ctx.moveTo(cx - 72, cy - 72);
+    ctx.lineTo(cx + 72, cy + 72);
+    ctx.stroke();
+
+    ctx.strokeStyle = palette.base;
+    ctx.lineWidth = 24;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 102, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 72, cy - 72);
+    ctx.lineTo(cx + 72, cy + 72);
     ctx.stroke();
   } else if (value === 'reverse') {
-    ctx.fillStyle = palette.base;
-    ctx.strokeStyle = palette.base;
-    ctx.lineWidth = 15;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - 55, cy - 22);
-    ctx.lineTo(cx + 48, cy - 22);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx + 68, cy - 22);
-    ctx.lineTo(cx + 32, cy - 48);
-    ctx.lineTo(cx + 32, cy + 3);
-    ctx.closePath();
-    ctx.fill();
+    const drawArrows = (strokeW: number, fillCol: string, pad: number) => {
+      ctx.fillStyle = fillCol;
+      ctx.strokeStyle = fillCol;
+      ctx.lineWidth = strokeW;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 84, cy - 36);
+      ctx.lineTo(cx + 70, cy - 36);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 106 + pad, cy - 36);
+      ctx.lineTo(cx + 46 - pad, cy - 78 - pad);
+      ctx.lineTo(cx + 46 - pad, cy + 6 + pad);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.beginPath();
-    ctx.moveTo(cx + 55, cy + 22);
-    ctx.lineTo(cx - 48, cy + 22);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - 68, cy + 22);
-    ctx.lineTo(cx - 32, cy - 3);
-    ctx.lineTo(cx - 32, cy + 48);
-    ctx.closePath();
-    ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 84, cy + 36);
+      ctx.lineTo(cx - 70, cy + 36);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 106 - pad, cy + 36);
+      ctx.lineTo(cx - 46 + pad, cy - 6 - pad);
+      ctx.lineTo(cx - 46 + pad, cy + 78 + pad);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawArrows(32, '#0A0A0C', 5);
+    drawArrows(22, palette.base, 0);
   } else if (value === 'k_shield') {
     ctx.fillStyle = palette.base;
     ctx.strokeStyle = '#0A0A0C';
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 14;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 75);
-    ctx.lineTo(cx + 65, cy - 48);
-    ctx.lineTo(cx + 55, cy + 22);
-    ctx.quadraticCurveTo(cx, cy + 78, cx, cy + 82);
-    ctx.quadraticCurveTo(cx, cy + 78, cx - 55, cy + 22);
-    ctx.lineTo(cx - 65, cy - 48);
+    ctx.moveTo(cx, cy - 115);
+    ctx.lineTo(cx + 100, cy - 72);
+    ctx.lineTo(cx + 84, cy + 34);
+    ctx.quadraticCurveTo(cx, cy + 120, cx, cy + 126);
+    ctx.quadraticCurveTo(cx, cy + 120, cx - 84, cy + 34);
+    ctx.lineTo(cx - 100, cy - 72);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 82);
+    ctx.lineTo(cx, cy + 88);
+    ctx.stroke();
   } else if (value === 'mass_discard') {
-    drawMiniCard(ctx, cx - 30, cy + 8, 55, 80, -0.25, palette.base);
-    drawMiniCard(ctx, cx, cy - 5, 55, 80, 0, palette.dark);
-    drawMiniCard(ctx, cx + 30, cy + 8, 55, 80, 0.25, palette.base);
+    drawMiniCard(ctx, cx - 48, cy + 12, 84, 122, -0.26, palette.base);
+    drawMiniCard(ctx, cx, cy - 10, 84, 122, 0, palette.dark);
+    drawMiniCard(ctx, cx + 48, cy + 12, 84, 122, 0.26, palette.base);
   } else if (value === 'wild') {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-0.42);
-    drawWildQuadWheel(ctx, 0, 0, 145, 228, 9);
+    drawWildQuadWheel(ctx, 0, 0, 204, 320, 14);
     ctx.restore();
   } else {
+    // Números 0–9 ~20% maiores, com contorno duplo de alto contraste e sublinhado no 6/9
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 175px "Space Grotesk", sans-serif';
-    ctx.lineWidth = 9;
+    ctx.lineJoin = 'round';
+    ctx.font = '900 280px "Space Grotesk", sans-serif';
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 8;
+    ctx.lineWidth = 22;
     ctx.strokeStyle = '#0A0A0C';
-    ctx.strokeText(value, cx, cy + 7);
+    ctx.strokeText(value, cx, cy + 8);
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.fillStyle = palette.base;
-    ctx.fillText(value, cx, cy + 7);
+    ctx.fillText(value, cx, cy + 8);
+
+    if (value === '6' || value === '9') {
+      ctx.fillStyle = '#0A0A0C';
+      drawRoundedRect(ctx, cx - 72, cy + 128, 144, 24, 12);
+      ctx.fill();
+      ctx.fillStyle = palette.base;
+      drawRoundedRect(ctx, cx - 66, cy + 132, 132, 16, 8);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
+}
+
+function finalizeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 16;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export function getCardFrontTexture(
@@ -279,12 +340,12 @@ export function getCardFrontTexture(
   value: CardValue,
   colorblindMode: boolean
 ): THREE.CanvasTexture {
-  const cacheKey = `front_opt_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
+  const cacheKey = `front_crisp_v4_${color}_${value}_${colorblindMode ? 'cb' : 'std'}`;
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
-  const W = 512;
-  const H = 768;
+  const W = 640;
+  const H = 960;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -292,52 +353,67 @@ export function getCardFrontTexture(
 
   const palette = COLOR_HEX[color];
 
-  ctx.fillStyle = color === 'wild' ? '#272732' : '#F8FAFC';
+  // Borda laminada externa
+  ctx.fillStyle = color === 'wild' ? '#272732' : '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
 
+  // Corpo colorido interno
   const grad = ctx.createLinearGradient(0, 0, W, H);
   grad.addColorStop(0, palette.base);
   grad.addColorStop(1, palette.dark);
   ctx.fillStyle = grad;
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 34);
+  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 44);
   ctx.fill();
 
-  const sheen = ctx.createRadialGradient(W * 0.3, H * 0.2, 20, W * 0.5, H * 0.5, W * 0.9);
-  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+  // Contorno interno sutil para definição extra em ângulo
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.lineWidth = 4;
+  drawRoundedRect(ctx, 32, 32, W - 64, H - 64, 42);
+  ctx.stroke();
+
+  // Brilho suave superior
+  const sheen = ctx.createRadialGradient(W * 0.3, H * 0.2, 24, W * 0.5, H * 0.5, W * 0.9);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
   sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = sheen;
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 34);
+  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 44);
   ctx.fill();
 
+  // Oval central de alto contraste
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.42);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 8;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 155, 240, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 212, 330, 0, 0, Math.PI * 2);
   ctx.fillStyle = color === 'wild' ? '#121216' : '#FFFFFF';
   ctx.fill();
-  if (color === 'wild') {
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = '#FF6B00';
-    ctx.stroke();
-  }
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = color === 'wild' ? 12 : 8;
+  ctx.strokeStyle = color === 'wild' ? '#FF6B00' : 'rgba(10, 10, 12, 0.22)';
+  ctx.stroke();
   ctx.restore();
 
+  // Arte / Número central
   drawCenterArt(ctx, W, H, color, value);
 
+  // Cantos (~20% maiores e com contorno preto espesso)
   const cornerText = getCornerText(value);
   const corners = [
-    { x: 69, y: 81 },
-    { x: W - 69, y: 81 },
-    { x: 69, y: H - 81 },
-    { x: W - 69, y: H - 81 },
+    { x: 92, y: 106 },
+    { x: W - 92, y: 106 },
+    { x: 92, y: H - 106 },
+    { x: W - 92, y: H - 106 },
   ];
 
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 ${cornerText.length > 2 ? 37 : 52}px "Space Grotesk", sans-serif`;
-  ctx.lineWidth = 6;
+  ctx.lineJoin = 'round';
+  ctx.font = `900 ${cornerText.length > 2 ? 52 : 78}px "Space Grotesk", sans-serif`;
+  ctx.lineWidth = 12;
   ctx.strokeStyle = '#0A0A0C';
   ctx.fillStyle = '#FFFFFF';
 
@@ -347,33 +423,37 @@ export function getCardFrontTexture(
     if (idx >= 2) ctx.rotate(Math.PI);
 
     if (value === 'wild') {
-      drawWildQuadWheel(ctx, 0, 0, 22, 22, 4);
+      drawWildQuadWheel(ctx, 0, 0, 32, 32, 5);
     } else {
       ctx.strokeText(cornerText, 0, 0);
       ctx.fillText(cornerText, 0, 0);
+      if (value === '6' || value === '9') {
+        ctx.fillStyle = '#0A0A0C';
+        ctx.fillRect(-20, 32, 40, 8);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(-18, 34, 36, 4);
+      }
     }
 
     if (colorblindMode) {
-      drawColorblindIcon(ctx, color, 0, 41, 20);
+      drawColorblindIcon(ctx, color, 0, 56, 26);
     }
     ctx.restore();
   });
   ctx.restore();
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  const texture = finalizeTexture(canvas);
   textureCache.set(cacheKey, texture);
   return texture;
 }
 
 export function getCardBackTexture(): THREE.CanvasTexture {
-  const cacheKey = 'kuno_back_opt';
+  const cacheKey = 'kuno_back_crisp_v4';
   const cached = textureCache.get(cacheKey);
   if (cached) return cached;
 
-  const W = 512;
-  const H = 768;
+  const W = 640;
+  const H = 960;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -383,18 +463,28 @@ export function getCardBackTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, W, H);
 
   ctx.strokeStyle = '#FF6B00';
-  ctx.lineWidth = 11;
-  drawRoundedRect(ctx, 26, 26, W - 52, H - 52, 31);
+  ctx.lineWidth = 14;
+  drawRoundedRect(ctx, 32, 32, W - 64, H - 64, 40);
   ctx.stroke();
+
+  // Micro-textura halftone K-Pixel Lab
+  ctx.fillStyle = 'rgba(255, 107, 0, 0.14)';
+  for (let gx = 54; gx < W - 54; gx += 22) {
+    for (let gy = 54; gy < H - 54; gy += 22) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.42);
   ctx.beginPath();
-  ctx.ellipse(0, 0, 152, 235, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 198, 305, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#18181D';
   ctx.fill();
-  ctx.lineWidth = 11;
+  ctx.lineWidth = 14;
   ctx.strokeStyle = '#FF6B00';
   ctx.stroke();
   ctx.restore();
@@ -404,18 +494,19 @@ export function getCardBackTexture(): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.18);
-  ctx.font = '900 90px "Space Grotesk", sans-serif';
+  ctx.font = '900 116px "Space Grotesk", sans-serif';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#0A0A0C';
+  ctx.strokeText('K-UNO', 0, -8);
   ctx.fillStyle = '#FF6B00';
-  ctx.fillText('K-UNO', 0, -6);
+  ctx.fillText('K-UNO', 0, -8);
 
-  ctx.font = '700 21px "Outfit", sans-serif';
+  ctx.font = '700 28px "Outfit", sans-serif';
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText('K-PIXEL LAB', 0, 54);
+  ctx.fillText('K-PIXEL LAB', 0, 68);
   ctx.restore();
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  const texture = finalizeTexture(canvas);
   textureCache.set(cacheKey, texture);
   return texture;
 }
