@@ -42,6 +42,7 @@ import {
   subscribeToRoomGameState,
   SyncedGameState,
 } from '@/lib/multiplayer';
+import { recordGroupMatchResult } from '@/lib/groups';
 import { useSettingsStore } from './useSettingsStore';
 import { useProfileStore } from './useProfileStore';
 
@@ -60,6 +61,8 @@ export interface StartOnlineHostConfig {
   tableTheme: TableTheme;
   fillWithBots: boolean;
   botDifficulty: BotDifficulty;
+  groupCode?: string | null;
+  matchId?: string | null;
 }
 
 export interface TurnNotice {
@@ -71,6 +74,8 @@ export interface TurnNotice {
 interface GameStore extends GameStateSnapshot {
   localPlayerId: string;
   onlineRoomCode: string | null;
+  activeGroupCode: string | null;
+  activeMatchId: string | null;
   isOnlineHost: boolean;
   syncVersion: number;
   localCardsPlayedCount: number;
@@ -84,7 +89,11 @@ interface GameStore extends GameStateSnapshot {
   lastOnlineHostConfig: StartOnlineHostConfig | null;
   startMatch: (config: StartMatchConfig) => void;
   startOnlineHostMatch: (config: StartOnlineHostConfig) => Promise<void>;
-  joinOnlineGuestMatch: (roomCode: string, initialState?: SyncedGameState) => void;
+  joinOnlineGuestMatch: (
+    roomCode: string,
+    initialState?: SyncedGameState,
+    groupCode?: string | null
+  ) => void;
   rematch: () => Promise<void>;
   returnToMenu: () => void;
   handleLocalCardClick: (cardId: string) => void;
@@ -188,10 +197,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     return Boolean(s.onlineRoomCode && !s.isOnlineHost);
   };
 
-  /** Publica o estado oficial no Firebase quando somos o Host da sala online */
-  const broadcastHostState = (roomStatus?: 'waiting' | 'playing' | 'finished') => {
+  /** Publica o estado oficial no Firebase quando somos o Host/Coordenador da partida online */
+  const broadcastHostState = (roomStatus?: 'waiting' | 'playing' | 'finished'): Promise<void> => {
     const s = get();
-    if (!s.onlineRoomCode || !s.isOnlineHost) return;
+    if (!s.onlineRoomCode || !s.isOnlineHost) return Promise.resolve();
 
     const nextVersion = s.syncVersion + 1;
     set({ syncVersion: nextVersion });
@@ -226,7 +235,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       turnNoticeVariant: s.syncedTurnNotice?.variant ?? null,
     };
 
-    publishRoomGameState(s.onlineRoomCode, payload, roomStatus).catch(() => {});
+    return publishRoomGameState(s.onlineRoomCode, payload, roomStatus).catch(() => {});
   };
 
   const scheduleBotTurn = (currentPlayer: Player) => {
@@ -272,12 +281,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, decision.thinkingMs);
   };
 
-  /**
-   * Orquestra início do turno (executado no solo ou pelo Host no online):
-   * - Se Bot: agenda jogada da IA.
-   * - Se Humano (local ou convidado online): verifica se tem cartas jogáveis;
-   *   se não tiver, exibe aviso estritamente direcionado ao jogador da vez e compra em ~900ms.
-   */
   const scheduleTurnFlowIfNeeded = () => {
     clearScheduledBot();
     clearAutoTurnTimer();
@@ -646,6 +649,20 @@ export const useGameStore = create<GameStore>((set, get) => {
       useProfileStore
         .getState()
         .recordGameResult(playerId === fresh.localPlayerId, fresh.localCardsPlayedCount);
+
+      // Atualiza o ranking permanente do grupo (com proteção anti-duplicidade via matchId)
+      if (fresh.activeGroupCode && fresh.isOnlineHost) {
+        const humanUids = fresh.players.filter((p) => !p.isBot).map((p) => p.id);
+        const winnerObj = fresh.players.find((p) => p.id === playerId);
+        recordGroupMatchResult(
+          fresh.activeGroupCode,
+          fresh.activeMatchId ?? `gm_${Date.now()}`,
+          humanUids,
+          playerId,
+          winnerObj?.name ?? 'Vencedor'
+        ).catch(() => {});
+      }
+
       set((s) => ({
         players: s.players.map((p) =>
           p.id === playerId ? { ...p, animationState: 'celebrating', speechBubble: 'VITÓRIA!' } : p
@@ -1100,7 +1117,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     resolvePlayedCards(playerId, [card]);
   };
 
-  /** Processa ações enviadas pelos convidados na fila rooms/{code}/actions (apenas no Host) */
   const handleRemoteActionOnHost = (action: MultiplayerAction) => {
     const state = get();
     if (!state.isOnlineHost) return;
@@ -1140,7 +1156,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     }
   };
 
-  /** Despacha cartas já validadas do jogador local (solo, Host ou convidado online) */
   const dispatchLocalCards = (
     player: Player,
     cards: Card[],
@@ -1201,7 +1216,6 @@ export const useGameStore = create<GameStore>((set, get) => {
     resolvePlayedCards(player.id, cards, chosenColor, targetPlayerId);
   };
 
-  /** Aplica o estado recebido do Host nos clientes convidados */
   const applyRemoteSyncedState = (remote: SyncedGameState) => {
     const prev = get();
     if (remote.syncVersion < prev.syncVersion) return;
@@ -1210,11 +1224,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     const isMyTurnRemote =
       remote.phase === 'playing' && remote.players[remote.currentTurnIndex]?.id === myId;
 
-    // Preserva modal local de escolha de cor/alvo se o convidado ainda está escolhendo no próprio turno
     const keepLocalModal =
       isMyTurnRemote && (prev.phase === 'choosing_color' || prev.phase === 'choosing_target');
 
-    // Estritamente filtrado: só exibe avisos direcionados ao jogador local
     const myNotice: TurnNotice | null =
       remote.turnNoticeMessage &&
       remote.turnNoticeVariant &&
@@ -1231,7 +1243,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       soundFX.play('special');
     }
 
-    // Registra vitória/derrota local quando a partida online termina
     if (remote.phase === 'round_over' && prev.phase !== 'round_over' && remote.winnerId) {
       soundFX.play('win');
       useProfileStore
@@ -1273,6 +1284,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     ...INITIAL_STATE,
     localPlayerId: 'player_0',
     onlineRoomCode: null,
+    activeGroupCode: null,
+    activeMatchId: null,
     isOnlineHost: false,
     syncVersion: 0,
     localCardsPlayedCount: 0,
@@ -1339,6 +1352,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: 'playing',
         localPlayerId: 'player_0',
         onlineRoomCode: null,
+        activeGroupCode: null,
+        activeMatchId: null,
         isOnlineHost: false,
         syncVersion: 0,
         players,
@@ -1364,7 +1379,16 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     startOnlineHostMatch: async (config) => {
-      const { roomCode, roomPlayers, rules, tableTheme, fillWithBots, botDifficulty } = config;
+      const {
+        roomCode,
+        roomPlayers,
+        rules,
+        tableTheme,
+        fillWithBots,
+        botDifficulty,
+        groupCode = null,
+        matchId = null,
+      } = config;
       clearAllTimers();
       clearOnlineListeners();
       await clearRoomActions(roomCode);
@@ -1395,7 +1419,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         };
       });
 
-      // Preenche vagas livres com bots se solicitado (ou se houver só 1 humano)
       const shouldFill = fillWithBots || players.length < 2;
       const botNames = ['Vortex', 'Blaze', 'Jade'];
       let botCounter = 0;
@@ -1425,7 +1448,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
-      // Garante ordem horária consistente dos turnos pelos assentos
       players.sort((a, b) => a.seatIndex - b.seatIndex);
 
       let firstCardIndex = deck.findIndex(
@@ -1438,11 +1460,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       const startColor: CardColor =
         firstCard.color === 'wild' ? CARD_COLORS[0] : firstCard.color;
 
+      const resolvedMatchId =
+        matchId ?? `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
       set({
         ...INITIAL_STATE,
         phase: 'playing',
         localPlayerId: myUid,
         onlineRoomCode: roomCode,
+        activeGroupCode: groupCode,
+        activeMatchId: resolvedMatchId,
         isOnlineHost: true,
         syncVersion: 0,
         players,
@@ -1461,18 +1488,24 @@ export const useGameStore = create<GameStore>((set, get) => {
         syncedTurnNotice: null,
         lastSoloConfig: null,
         lastOnlineHostConfig: config,
-        actionLog: [makeLog(`Sala ${roomCode} iniciada! Boa sorte.`, 'orange')],
+        actionLog: [
+          makeLog(
+            groupCode
+              ? `Partida do grupo ${groupCode} iniciada! Valendo ranking.`
+              : `Sala ${roomCode} iniciada! Boa sorte.`,
+            'orange'
+          ),
+        ],
       });
 
-      // Ouve ações enviadas pelos convidados
       unsubActions = subscribeToRoomActions(roomCode, handleRemoteActionOnHost);
 
-      // Publica o baralho oficial e estado inicial no Firebase
-      broadcastHostState('playing');
+      // Aguarda gravar o estado inicial antes de liberar convidados
+      await broadcastHostState('playing');
       scheduleTurnFlowIfNeeded();
     },
 
-    joinOnlineGuestMatch: (roomCode, initialState) => {
+    joinOnlineGuestMatch: (roomCode, initialState, groupCode = null) => {
       clearAllTimers();
       clearOnlineListeners();
 
@@ -1482,6 +1515,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: 'playing',
         localPlayerId: myUid,
         onlineRoomCode: roomCode,
+        activeGroupCode: groupCode,
+        activeMatchId: null,
         isOnlineHost: false,
         syncVersion: 0,
         localCardsPlayedCount: 0,
@@ -1506,7 +1541,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       soundFX.play('special');
 
-      // Modo Solo / Bots
       if (!state.onlineRoomCode) {
         if (state.lastSoloConfig) {
           get().startMatch(state.lastSoloConfig);
@@ -1524,7 +1558,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      // Modo Online: apenas o Host dispara a revanche sincronizada na mesma sala
       if (!state.isOnlineHost) return;
 
       clearAllTimers();
@@ -1555,12 +1588,15 @@ export const useGameStore = create<GameStore>((set, get) => {
       const startColor: CardColor =
         firstCard.color === 'wild' ? CARD_COLORS[0] : firstCard.color;
 
-      // Mantém syncVersion atual para que broadcastHostState incremente e os convidados aceitem a nova rodada
+      const nextMatchId = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
       set((s) => ({
         ...INITIAL_STATE,
         phase: 'playing',
         localPlayerId: s.localPlayerId,
         onlineRoomCode: s.onlineRoomCode,
+        activeGroupCode: s.activeGroupCode,
+        activeMatchId: nextMatchId,
         isOnlineHost: true,
         syncVersion: s.syncVersion,
         players: freshPlayers,
@@ -1579,10 +1615,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         syncedTurnNotice: null,
         lastSoloConfig: null,
         lastOnlineHostConfig: s.lastOnlineHostConfig,
-        actionLog: [makeLog('Revanche iniciada! Boa sorte.', 'orange')],
+        actionLog: [makeLog('Revanche iniciada! Valendo pontos.', 'orange')],
       }));
 
-      broadcastHostState('playing');
+      await broadcastHostState('playing');
       scheduleTurnFlowIfNeeded();
     },
 
@@ -1594,6 +1630,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: 'menu',
         localPlayerId: 'player_0',
         onlineRoomCode: null,
+        activeGroupCode: null,
+        activeMatchId: null,
         isOnlineHost: false,
         syncVersion: 0,
         hasDrawnThisTurn: false,
