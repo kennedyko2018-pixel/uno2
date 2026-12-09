@@ -69,7 +69,6 @@ function getRoundedCardGeometry(): THREE.BufferGeometry {
   const normAttr = rawGeom.attributes.normal;
   const triCount = posAttr.count / 3;
 
-  // Separa os triângulos em 3 blocos contíguos (0: Frente, 1: Verso, 2: Borda) = apenas 3 draw calls!
   const buckets: number[][] = [[], [], []];
   for (let t = 0; t < triCount; t++) {
     const nz = normAttr.getZ(t * 3);
@@ -135,8 +134,8 @@ function getCachedCardMaterials(
   colorblindMode: boolean
 ): THREE.Material[] {
   const key = faceDown
-    ? `back_${highlighted ? 'hl' : 'std'}`
-    : `${card?.color ?? 'wild'}_${card?.value ?? '0'}_${highlighted ? 'hl' : 'std'}_${colorblindMode ? 'cb' : 'std'}`;
+    ? `back_v4_${highlighted ? 'hl' : 'std'}`
+    : `front_v4_${card?.color ?? 'wild'}_${card?.value ?? '0'}_${highlighted ? 'hl' : 'std'}_${colorblindMode ? 'cb' : 'std'}`;
 
   const cached = materialSetCache.get(key);
   if (cached) return cached;
@@ -148,22 +147,22 @@ function getCachedCardMaterials(
   const isWildOrBack = faceDown || card?.color === 'wild';
 
   const edgeMat = new THREE.MeshStandardMaterial({
-    color: highlighted ? '#FF6B00' : isWildOrBack ? '#2E2E3A' : '#F8FAFC',
+    color: highlighted ? '#FF6B00' : isWildOrBack ? '#2E2E3A' : '#FFFFFF',
     emissive: highlighted ? new THREE.Color('#FF6B00') : new THREE.Color('#000000'),
-    emissiveIntensity: highlighted ? 0.55 : 0,
-    roughness: 0.4,
+    emissiveIntensity: highlighted ? 0.65 : 0,
+    roughness: 0.35,
     metalness: 0.08,
   });
 
   const frontMat = new THREE.MeshStandardMaterial({
     map: frontTexture,
-    roughness: 0.28,
-    metalness: 0.06,
+    roughness: 0.24,
+    metalness: 0.04,
   });
 
   const backMat = new THREE.MeshStandardMaterial({
     map: backTexture,
-    roughness: 0.34,
+    roughness: 0.32,
     metalness: 0.08,
   });
 
