@@ -1,201 +1,56 @@
-import {
-  ref,
-  set,
-  get,
-  update,
-  remove,
-  onValue,
-  onDisconnect,
-  Unsubscribe,
-} from 'firebase/database';
-import { getRealtimeDB, getLocalPlayerUid } from './firebase';
-import { OnlineRoom, OnlineSeat } from '@/types/multiplayer';
-import { AvatarConfig, GameRules, GameStateSnapshot, TableTheme } from '@/types/game';
-import { AVATAR_PRESETS, RULE_PRESETS } from '@/engine/deck';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { getDatabase, Database } from 'firebase/database';
 
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const firebaseConfig = {
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  databaseURL: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+};
 
-export function generateRoomCode(): string {
-  let code = '';
-  for (let i = 0; i < 5; i++) {
-    code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
-  }
-  return code;
+export function isFirebaseConfigured(): boolean {
+  return Boolean(
+    firebaseConfig.apiKey &&
+      firebaseConfig.databaseURL &&
+      firebaseConfig.projectId
+  );
 }
 
-export async function createOnlineRoom(
-  playerName: string,
-  avatar: AvatarConfig,
-  rules: GameRules = RULE_PRESETS.kuno,
-  tableTheme: TableTheme = 'kpixel_studio'
-): Promise<string> {
-  const db = getRealtimeDB();
-  if (!db) throw new Error('Firebase não configurado. Verifique o arquivo .env.local.');
+let app: FirebaseApp | null = null;
+let database: Database | null = null;
 
-  const uid = getLocalPlayerUid();
-  const code = generateRoomCode();
-
-  const hostSeat: OnlineSeat = {
-    seatIndex: 0,
-    uid,
-    name: playerName,
-    avatar,
-    isHost: true,
-    isBot: false,
-    isReady: true,
-    connected: true,
-    lastPing: Date.now(),
-  };
-
-  const room: OnlineRoom = {
-    code,
-    hostUid: uid,
-    status: 'lobby',
-    createdAt: Date.now(),
-    rules,
-    tableTheme,
-    seats: { '0': hostSeat },
-  };
-
-  await set(ref(db, `rooms/${code}`), room);
-
-  // Marca desconexão automática caso feche a aba
-  const connRef = ref(db, `rooms/${code}/seats/0/connected`);
-  onDisconnect(connRef).set(false);
-
-  return code;
+if (isFirebaseConfigured()) {
+  app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  database = getDatabase(app);
 }
 
-export async function joinOnlineRoom(
-  rawCode: string,
-  playerName: string,
-  avatar: AvatarConfig
-): Promise<{ code: string; seatIndex: 0 | 1 | 2 | 3 }> {
-  const db = getRealtimeDB();
-  if (!db) throw new Error('Firebase não configurado.');
+export { app, database, database as db };
 
-  const code = rawCode.trim().toUpperCase();
-  const roomRef = ref(db, `rooms/${code}`);
-  const snap = await get(roomRef);
+const SESSION_UID_KEY = 'kuno_local_player_uid_v1';
+let memoryFallbackUid: string | null = null;
 
-  if (!snap.exists()) {
-    throw new Error('Sala não encontrada. Verifique o código digitado.');
+export function getLocalPlayerUid(): string {
+  if (typeof window === 'undefined') {
+    return 'player_0';
   }
-
-  const room = snap.val() as OnlineRoom;
-  if (room.status !== 'lobby') {
-    throw new Error('Esta partida já está em andamento.');
-  }
-
-  const uid = getLocalPlayerUid();
-  const seats = room.seats ?? {};
-
-  // Reconexão: se o jogador já estava na sala, reativa a cadeira
-  const existingEntry = Object.entries(seats).find(([, s]) => s.uid === uid);
-  if (existingEntry) {
-    const [key, seat] = existingEntry;
-    await update(ref(db, `rooms/${code}/seats/${key}`), {
-      connected: true,
-      lastPing: Date.now(),
-    });
-    onDisconnect(ref(db, `rooms/${code}/seats/${key}/connected`)).set(false);
-    return { code, seatIndex: seat.seatIndex };
-  }
-
-  // Encontra primeira cadeira livre (0 a 3)
-  const freeIndex = ([0, 1, 2, 3] as const).find((idx) => !seats[String(idx)]);
-  if (freeIndex === undefined) {
-    throw new Error('A sala está lotada (4/4 jogadores).');
-  }
-
-  const newSeat: OnlineSeat = {
-    seatIndex: freeIndex,
-    uid,
-    name: playerName,
-    avatar,
-    isHost: false,
-    isBot: false,
-    isReady: false,
-    connected: true,
-    lastPing: Date.now(),
-  };
-
-  await set(ref(db, `rooms/${code}/seats/${freeIndex}`), newSeat);
-  onDisconnect(ref(db, `rooms/${code}/seats/${freeIndex}/connected`)).set(false);
-
-  return { code, seatIndex: freeIndex };
-}
-
-export function subscribeToRoom(
-  code: string,
-  callback: (room: OnlineRoom | null) => void
-): Unsubscribe {
-  const db = getRealtimeDB();
-  if (!db) return () => {};
-  const roomRef = ref(db, `rooms/${code}`);
-  return onValue(roomRef, (snap) => {
-    callback(snap.exists() ? (snap.val() as OnlineRoom) : null);
-  });
-}
-
-export async function toggleSeatReady(code: string, seatIndex: number, isReady: boolean) {
-  const db = getRealtimeDB();
-  if (!db) return;
-  await update(ref(db, `rooms/${code}/seats/${seatIndex}`), {
-    isReady,
-    lastPing: Date.now(),
-  });
-}
-
-export async function fillEmptySeatsWithBots(code: string, currentSeats: Record<string, OnlineSeat>) {
-  const db = getRealtimeDB();
-  if (!db) return;
-
-  const botNames = ['Bot Vortex', 'Bot Blaze', 'Bot Jade'];
-  const updates: Record<string, OnlineSeat> = {};
-
-  ([0, 1, 2, 3] as const).forEach((idx) => {
-    if (!currentSeats[String(idx)]) {
-      updates[`rooms/${code}/seats/${idx}`] = {
-        seatIndex: idx,
-        uid: `bot_${idx}`,
-        name: botNames[idx % botNames.length],
-        avatar: AVATAR_PRESETS[idx % AVATAR_PRESETS.length],
-        isHost: false,
-        isBot: true,
-        isReady: true,
-        connected: true,
-        lastPing: Date.now(),
-      };
+  try {
+    let uid = window.sessionStorage.getItem(SESSION_UID_KEY);
+    if (!uid) {
+      const randomPart =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID().slice(0, 12)
+          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      uid = `u_${randomPart}`;
+      window.sessionStorage.setItem(SESSION_UID_KEY, uid);
     }
-  });
-
-  if (Object.keys(updates).length > 0) {
-    await update(ref(db), updates);
+    return uid;
+  } catch {
+    if (!memoryFallbackUid) {
+      memoryFallbackUid = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    return memoryFallbackUid;
   }
-}
-
-export async function kickSeat(code: string, seatIndex: number) {
-  const db = getRealtimeDB();
-  if (!db) return;
-  await remove(ref(db, `rooms/${code}/seats/${seatIndex}`));
-}
-
-export async function leaveOnlineRoom(code: string, seatIndex: number, isHost: boolean) {
-  const db = getRealtimeDB();
-  if (!db) return;
-  if (isHost) {
-    await remove(ref(db, `rooms/${code}`));
-  } else {
-    await remove(ref(db, `rooms/${code}/seats/${seatIndex}`));
-  }
-}
-
-export async function pushGameStateToRoom(code: string, snapshot: Partial<GameStateSnapshot>) {
-  const db = getRealtimeDB();
-  if (!db) return;
-  await update(ref(db, `rooms/${code}`), {
-    status: 'playing',
-    gameState: snapshot,
-  });
 }
