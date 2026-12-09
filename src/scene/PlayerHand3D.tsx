@@ -51,7 +51,8 @@ function HandCardItem({
 
     const step = Math.min(1, delta * 16);
     const lifted = selected || hovered || isRecentlyDrawn;
-    const recentBob = isRecentlyDrawn && !selected ? Math.sin(clock.getElapsedTime() * 5.2) * 0.025 : 0;
+    const recentBob =
+      isRecentlyDrawn && !selected ? Math.sin(clock.getElapsedTime() * 5.2) * 0.025 : 0;
 
     const targetX = baseX;
     const targetY = selected
@@ -124,6 +125,7 @@ function HandCardItem({
 
 export function PlayerHand3D() {
   const players = useGameStore((s) => s.players);
+  const localPlayerId = useGameStore((s) => s.localPlayerId);
   const currentTurnIndex = useGameStore((s) => s.currentTurnIndex);
   const phase = useGameStore((s) => s.phase);
   const discardPile = useGameStore((s) => s.discardPile);
@@ -135,7 +137,7 @@ export function PlayerHand3D() {
   const handleLocalCardClick = useGameStore((s) => s.handleLocalCardClick);
   const triggerJumpIn = useGameStore((s) => s.triggerJumpIn);
 
-  const localPlayer = players.find((p) => !p.isBot);
+  const localPlayer = players.find((p) => p.id === localPlayerId);
   if (!localPlayer || phase === 'menu') return null;
 
   const isMyTurn = phase === 'playing' && players[currentTurnIndex]?.id === localPlayer.id;
