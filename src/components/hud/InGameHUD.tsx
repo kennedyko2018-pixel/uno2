@@ -16,6 +16,7 @@ import {
   X,
   CopyCheck,
   Sparkles,
+  Globe,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -52,6 +53,8 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   const {
     phase,
     players,
+    localPlayerId,
+    onlineRoomCode,
     currentTurnIndex,
     discardPile,
     activeColor,
@@ -83,10 +86,10 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
 
   if (phase === 'menu') return null;
 
-  const localPlayer = players.find((p) => !p.isBot);
+  const localPlayer = players.find((p) => p.id === localPlayerId);
   const currentPlayer = players[currentTurnIndex];
   const topDiscard = discardPile[discardPile.length - 1];
-  const isMyTurn = phase === 'playing' && localPlayer && currentPlayer?.id === localPlayer.id;
+  const isMyTurn = phase === 'playing' && Boolean(localPlayer) && currentPlayer?.id === localPlayer?.id;
 
   const selectedCards: Card[] =
     localPlayer && selectedCardIds.length > 0
@@ -133,6 +136,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   );
 
   const winner = players.find((p) => p.id === winnerId);
+  const didLocalWin = Boolean(winner && winner.id === localPlayerId);
 
   const localPressedNine =
     Boolean(localPlayer && nineChallenge?.pressedPlayerIds.includes(localPlayer.id));
@@ -178,8 +182,13 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
           )}
 
           <div>
-            <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display">
-              {isMyTurn ? 'SUA VEZ' : `VEZ DE ${currentPlayer?.name ?? ''}`}
+            <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display flex items-center gap-2">
+              <span>{isMyTurn ? 'SUA VEZ' : `VEZ DE ${currentPlayer?.name ?? ''}`}</span>
+              {onlineRoomCode && (
+                <span className="px-1.5 py-0.5 rounded bg-kpixel-orange/20 text-kpixel-orange font-bold text-[10px] inline-flex items-center gap-1">
+                  <Globe className="w-2.5 h-2.5" /> {onlineRoomCode}
+                </span>
+              )}
             </div>
             <div className="font-display font-bold text-sm flex items-center gap-2">
               <span className={`w-3 h-3 rounded-full ${activeBadge.bg} shadow-md`} />
@@ -238,7 +247,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
-      {/* AVISO INTELIGENTE DE TURNO (Compra Automática / Passe Automático / Decisão após Compra) */}
+      {/* AVISO INTELIGENTE DE TURNO */}
       {turnNotice && selectedCards.length === 0 && (
         <div className="fixed top-20 md:top-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[92vw]">
           {turnNotice.variant === 'playable_drawn' && isMyTurn && localPlayer ? (
@@ -428,7 +437,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </button>
           )}
 
-          {/* Compra estratégica sempre liberada no turno (mesmo tendo cartas jogáveis) */}
           {isMyTurn && localPlayer && !hasDrawnThisTurn && (
             <button
               onClick={() => drawFromDeck(localPlayer.id)}
@@ -440,7 +448,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </button>
           )}
 
-          {/* Opção de passar a vez após comprar uma carta jogável */}
           {isMyTurn && localPlayer && hasDrawnThisTurn && (
             <button
               onClick={() => {
@@ -516,12 +523,12 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               FIM DE PARTIDA
             </div>
             <h2 className="font-display font-bold text-4xl">
-              {winner.isBot ? `${winner.name} Venceu!` : 'VOCÊ VENCEU!'}
+              {didLocalWin ? 'VOCÊ VENCEU!' : `${winner.name} Venceu!`}
             </h2>
             <p className="text-zinc-400 text-sm">
-              {winner.isBot
-                ? 'Os bots levaram essa. Hora da revanche!'
-                : 'Vitória registrada nas suas estatísticas do K-Pixel Lab.'}
+              {didLocalWin
+                ? 'Vitória registrada nas suas estatísticas do K-Pixel Lab.'
+                : 'Não foi dessa vez. Hora da revanche!'}
             </p>
             <button
               onClick={() => {
