@@ -34,12 +34,20 @@ export type CharacterAnimationState =
   | 'angry'
   | 'celebrating';
 
+export type AvatarHairStyle = 'fade' | 'ponytail' | 'curly' | 'spiky' | 'bob';
+export type AvatarOutfitStyle = 'hoodie' | 'bomber' | 'tee';
+
 export interface AvatarConfig {
   id: string;
   name: string;
   primaryColor: string;
   accentColor: string;
   accessory: 'none' | 'visor' | 'headphones' | 'cap' | 'glasses';
+  skinTone?: string;
+  hairStyle?: AvatarHairStyle;
+  hairColor?: string;
+  eyeColor?: string;
+  outfit?: AvatarOutfitStyle;
 }
 
 export interface Player {
@@ -63,8 +71,8 @@ export type TableTheme = 'kpixel_studio' | 'classic_pub' | 'neon_arena';
 export interface GameRules {
   preset: RulePreset;
   enableKunoCards: boolean;
-  enableSameNumberCombo: boolean; // Jogar múltiplas cartas do mesmo número ou símbolo
-  enableNineRule: boolean;        // Botão aleatório no 9: último come +1 por cada 9
+  enableSameNumberCombo: boolean;
+  enableNineRule: boolean;
   stacking: boolean;
   sevenZero: boolean;
   drawUntilPlayable: boolean;
