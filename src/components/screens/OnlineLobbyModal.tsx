@@ -1,350 +1,453 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
+  Globe,
   Copy,
-  Link2,
   Check,
-  Bot,
   Play,
-  UserX,
-  Wifi,
-  WifiOff,
-  Plus,
+  Users,
+  Crown,
   LogIn,
+  PlusCircle,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
+import { BotDifficulty, GameRules, RulePreset, TableTheme } from '@/types/game';
+import { AVATAR_PRESETS, RULE_PRESETS } from '@/engine/deck';
+import { isFirebaseConfigured, getLocalPlayerUid } from '@/lib/firebase';
 import {
   createOnlineRoom,
   joinOnlineRoom,
-  subscribeToRoom,
-  toggleSeatReady,
-  fillEmptySeatsWithBots,
-  kickSeat,
   leaveOnlineRoom,
-  pushGameStateToRoom,
+  normalizeSyncedGameState,
+  OnlineRoomData,
+  subscribeToRoom,
 } from '@/lib/multiplayer';
-import { getLocalPlayerUid, isFirebaseConfigured } from '@/lib/firebase';
-import { OnlineRoom } from '@/types/multiplayer';
 import { useProfileStore } from '@/store/useProfileStore';
 import { useGameStore } from '@/store/useGameStore';
-import { AVATAR_PRESETS, createDeck } from '@/engine/deck';
-import { sortHand } from '@/engine/rules';
-import { Player } from '@/types/game';
 import { soundFX } from '@/lib/audio';
 
 interface OnlineLobbyModalProps {
-  initialCode?: string;
   onClose: () => void;
 }
 
-export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModalProps) {
+export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
   const profile = useProfileStore();
-  const startMatch = useGameStore((s) => s.startMatch);
-  const localUid = getLocalPlayerUid();
-  const localAvatar =
-    AVATAR_PRESETS.find((a) => a.id === profile.avatarId) ?? AVATAR_PRESETS[0];
+  const startOnlineHostMatch = useGameStore((s) => s.startOnlineHostMatch);
+  const joinOnlineGuestMatch = useGameStore((s) => s.joinOnlineGuestMatch);
 
-  const [joinCodeInput, setJoinCodeInput] = useState(initialCode);
-  const [activeCode, setActiveCode] = useState<string | null>(null);
-  const [mySeatIndex, setMySeatIndex] = useState<number>(0);
-  const [room, setRoom] = useState<OnlineRoom | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<'create' | 'join'>('create');
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [rules, setRules] = useState<GameRules>(RULE_PRESETS.kuno);
+  const [tableTheme, setTableTheme] = useState<TableTheme>('kpixel_studio');
+  const [fillWithBots, setFillWithBots] = useState(true);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('strategic');
+
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [roomData, setRoomData] = useState<OnlineRoomData | null>(null);
+  const [isHost, setIsHost] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
+  const hasEnteredMatchRef = useRef(false);
+  const firebaseReady = isFirebaseConfigured();
+
+  // Ouve mudanças na sala em tempo real (lista de jogadores + início da partida pelo Host)
   useEffect(() => {
-    if (!activeCode) return;
-    const unsub = subscribeToRoom(activeCode, (updatedRoom) => {
-      if (!updatedRoom) {
-        setError('A sala foi encerrada pelo Host.');
-        setActiveCode(null);
-        setRoom(null);
+    if (!roomCode) return;
+
+    const unsub = subscribeToRoom(roomCode, (data) => {
+      if (!data) {
+        if (!hasEnteredMatchRef.current) {
+          setError('A sala foi encerrada pelo anfitrião.');
+          setRoomCode(null);
+          setRoomData(null);
+          setIsHost(false);
+        }
         return;
       }
-      setRoom(updatedRoom);
 
-      // Se o Host iniciou a partida, entra na mesa 3D sincronizada
-      if (updatedRoom.status === 'playing') {
-        const seatsArr = Object.values(updatedRoom.seats ?? {}).sort(
-          (a, b) => a.seatIndex - b.seatIndex
-        );
-        const deck = createDeck(updatedRoom.rules.enableKunoCards);
-        const players: Player[] = seatsArr.map((s) => {
-          const hand = deck.splice(0, 7);
-          const isLocal = s.uid === localUid;
-          return {
-            id: s.uid ?? `seat_${s.seatIndex}`,
-            name: s.name,
-            seatIndex: s.seatIndex,
-            isBot: s.isBot,
-            difficulty: s.isBot ? 'strategic' : undefined,
-            avatar: s.avatar,
-            hand: isLocal ? sortHand(hand) : hand,
-            hasCalledKuno: false,
-            animationState: 'idle',
-          };
-        });
+      setRoomData(data);
 
-        startMatch({
-          playerCount: Math.max(2, Math.min(4, players.length)) as 2 | 3 | 4,
-          botDifficulty: 'strategic',
-          rules: updatedRoom.rules,
-          tableTheme: updatedRoom.tableTheme,
-          customPlayers: players,
-        });
+      // Convidado entra automaticamente quando o Host publicar o gameState oficial
+      if (!isHost && data.status === 'playing' && data.gameState && !hasEnteredMatchRef.current) {
+        hasEnteredMatchRef.current = true;
+        soundFX.play('special');
+        joinOnlineGuestMatch(roomCode, normalizeSyncedGameState(data.gameState));
         onClose();
       }
     });
 
     return () => unsub();
-  }, [activeCode, localUid, onClose, startMatch]);
+  }, [roomCode, isHost, joinOnlineGuestMatch, onClose]);
 
-  const handleCreate = async () => {
+  const handleClose = async () => {
+    soundFX.play('click');
+    if (roomCode && !hasEnteredMatchRef.current) {
+      await leaveOnlineRoom(roomCode, getLocalPlayerUid(), isHost);
+    }
+    onClose();
+  };
+
+  const handleCreateRoom = async () => {
     setError(null);
     setLoading(true);
     try {
       soundFX.play('click');
-      const code = await createOnlineRoom(profile.name, localAvatar);
-      setActiveCode(code);
-      setMySeatIndex(0);
+      const { code } = await createOnlineRoom(
+        profile.name,
+        profile.avatarId,
+        rules,
+        tableTheme
+      );
+      setIsHost(true);
+      setRoomCode(code);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao criar sala.');
+      setError(err instanceof Error ? err.message : 'Erro ao criar sala online.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleJoin = async () => {
-    if (joinCodeInput.trim().length < 4) {
-      setError('Digite um código válido de 5 caracteres.');
+  const handleJoinRoom = async () => {
+    const clean = joinCodeInput.trim().toUpperCase();
+    if (clean.length < 4) {
+      setError('Digite o código da sala.');
       return;
     }
     setError(null);
     setLoading(true);
     try {
       soundFX.play('click');
-      const res = await joinOnlineRoom(joinCodeInput, profile.name, localAvatar);
-      setActiveCode(res.code);
-      setMySeatIndex(res.seatIndex);
+      const { code, room } = await joinOnlineRoom(clean, profile.name, profile.avatarId);
+      const myUid = getLocalPlayerUid();
+      setIsHost(room.hostUid === myUid);
+      setRoomCode(code);
+      setRoomData(room);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao entrar na sala.');
+      setError(err instanceof Error ? err.message : 'Não foi possível entrar na sala.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCopy = (type: 'code' | 'link') => {
-    if (!activeCode) return;
-    const text =
-      type === 'code'
-        ? activeCode
-        : `${window.location.origin}/?room=${activeCode}`;
-    navigator.clipboard.writeText(text);
-    soundFX.play('click');
-    setCopiedType(type);
-    setTimeout(() => setCopiedType(null), 1800);
-  };
-
-  const handleClose = async () => {
-    if (activeCode && room) {
-      await leaveOnlineRoom(activeCode, mySeatIndex, room.hostUid === localUid);
+  const handleHostStartMatch = async () => {
+    if (!roomCode || !roomData || !isHost) return;
+    setError(null);
+    setLoading(true);
+    try {
+      hasEnteredMatchRef.current = true;
+      soundFX.play('special');
+      const roomPlayers = Object.values(roomData.players ?? {});
+      await startOnlineHostMatch({
+        roomCode,
+        roomPlayers,
+        rules: roomData.rules ?? rules,
+        tableTheme: roomData.tableTheme ?? tableTheme,
+        fillWithBots,
+        botDifficulty,
+      });
+      onClose();
+    } catch (err) {
+      hasEnteredMatchRef.current = false;
+      setError(err instanceof Error ? err.message : 'Falha ao iniciar partida online.');
+    } finally {
+      setLoading(false);
     }
-    onClose();
   };
 
-  const isHost = room?.hostUid === localUid;
-  const seats = room?.seats ?? {};
-  const seatCount = Object.keys(seats).length;
-  const allReady = seatCount >= 2 && Object.values(seats).every((s) => s.isReady);
+  const handleCopyCode = () => {
+    if (!roomCode) return;
+    navigator.clipboard?.writeText(roomCode).catch(() => {});
+    setCopied(true);
+    soundFX.play('click');
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const connectedPlayers = roomData
+    ? Object.values(roomData.players ?? {}).sort((a, b) => a.seatIndex - b.seatIndex)
+    : [];
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
       <div className="kpixel-panel w-full max-w-xl overflow-hidden">
         <div className="bg-halftone-orange px-6 py-4 flex items-center justify-between text-black">
-          <h2 className="font-display font-bold text-xl tracking-tight">
-            {activeCode ? `SALA ${activeCode}` : 'MULTIPLAYER ONLINE'}
+          <h2 className="font-display font-bold text-xl tracking-tight flex items-center gap-2">
+            <Globe className="w-5 h-5" /> MULTIPLAYER ONLINE
           </h2>
-          <button
-            onClick={handleClose}
-            className="p-1.5 rounded-xl bg-black/15 hover:bg-black/25"
-          >
+          <button onClick={handleClose} className="p-1.5 rounded-xl bg-black/15 hover:bg-black/25">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
-          {!isFirebaseConfigured && (
-            <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
-              <strong>Firebase não configurado:</strong> Preencha as variáveis{' '}
-              <code>NEXT_PUBLIC_FIREBASE_*</code> no arquivo <code>.env.local</code> (ou nas
-              Environment Variables da Vercel) para ativar salas online.
+        <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto kpixel-scroll">
+          {!firebaseReady && (
+            <div className="p-4 rounded-2xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              <div>
+                Firebase Realtime Database não está configurado neste ambiente. Verifique as
+                variáveis <code className="text-white">NEXT_PUBLIC_FIREBASE_*</code> na Vercel ou
+                no <code className="text-white">.env.local</code>.
+              </div>
             </div>
           )}
 
           {error && (
-            <div className="p-3 rounded-xl bg-red-600/20 border border-red-500/50 text-red-200 text-xs font-medium">
-              {error}
+            <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+              <span>{error}</span>
             </div>
           )}
 
-          {/* Visão 1: Criar ou Entrar em Sala */}
-          {!activeCode && (
+          {/* SALA ATIVA (AGUARDANDO JOGADORES) */}
+          {roomCode ? (
             <div className="space-y-5">
-              <button
-                disabled={loading || !isFirebaseConfigured}
-                onClick={handleCreate}
-                className="w-full py-4 rounded-2xl bg-halftone-orange hover:bg-kpixel-orangeHover disabled:opacity-40 text-black font-display font-bold text-base flex items-center justify-center gap-2 shadow-kpixel-glow transition-transform hover:scale-[1.01]"
-              >
-                <Plus className="w-5 h-5" /> CRIAR NOVA SALA
-              </button>
-
-              <div className="flex items-center gap-3 text-xs text-zinc-500">
-                <div className="flex-1 h-px bg-kpixel-border" />
-                <span>OU ENTRE COM CÓDIGO</span>
-                <div className="flex-1 h-px bg-kpixel-border" />
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={5}
-                  placeholder="EX: KPX92"
-                  value={joinCodeInput}
-                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                  className="flex-1 px-4 py-3 rounded-2xl bg-kpixel-bg border border-kpixel-border font-display font-bold text-lg tracking-widest uppercase text-center focus:outline-none focus:border-kpixel-orange"
-                />
+              <div className="p-4 rounded-2xl bg-kpixel-bg border border-kpixel-orange/40 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display">
+                    CÓDIGO DA SALA
+                  </div>
+                  <div className="font-display font-black text-3xl tracking-[0.2em] text-kpixel-orange">
+                    {roomCode}
+                  </div>
+                </div>
                 <button
-                  disabled={loading || !isFirebaseConfigured}
-                  onClick={handleJoin}
-                  className="px-6 py-3 rounded-2xl bg-kpixel-surfaceLight hover:bg-kpixel-orange hover:text-black disabled:opacity-40 font-display font-bold text-sm flex items-center gap-2 transition-colors"
+                  onClick={handleCopyCode}
+                  className="px-4 py-2.5 rounded-xl bg-kpixel-surfaceLight hover:border-kpixel-orange border border-kpixel-border font-display font-bold text-xs flex items-center gap-2"
                 >
-                  <LogIn className="w-4 h-4" /> ENTRAR
+                  {copied ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-400" /> COPIADO!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-kpixel-orange" /> COPIAR
+                    </>
+                  )}
                 </button>
               </div>
-            </div>
-          )}
 
-          {/* Visão 2: Lobby da Sala Sincronizado */}
-          {activeCode && room && (
-            <div className="space-y-5">
-              {/* Código e Botões de Convite */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-kpixel-bg border border-kpixel-border">
-                <div>
-                  <div className="text-[11px] text-zinc-400 font-display uppercase">
-                    Código da Sala
-                  </div>
-                  <div className="font-display font-black text-2xl tracking-widest text-kpixel-orange">
-                    {activeCode}
-                  </div>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-display uppercase tracking-wider text-zinc-400">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-kpixel-orange" /> Jogadores Conectados (
+                    {connectedPlayers.length}/4)
+                  </span>
+                  <span>{isHost ? 'Você é o Host' : 'Aguardando Host...'}</span>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => handleCopy('code')}
-                    className="px-3 py-2 rounded-xl bg-kpixel-surface hover:border-kpixel-orange border border-kpixel-border text-xs font-display font-semibold flex items-center gap-1.5"
-                  >
-                    {copiedType === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    Copiar Código
-                  </button>
-                  <button
-                    onClick={() => handleCopy('link')}
-                    className="px-3 py-2 rounded-xl bg-kpixel-surface hover:border-kpixel-orange border border-kpixel-border text-xs font-display font-semibold flex items-center gap-1.5"
-                  >
-                    {copiedType === 'link' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
-                    Link
-                  </button>
-                </div>
-              </div>
 
-              {/* 4 Cadeiras da Mesa */}
-              <div className="grid grid-cols-2 gap-3">
-                {([0, 1, 2, 3] as const).map((idx) => {
-                  const seat = seats[String(idx)];
-                  return (
-                    <div
-                      key={idx}
-                      className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                        seat
-                          ? 'bg-kpixel-bg border-kpixel-border'
-                          : 'bg-kpixel-bg/40 border-dashed border-white/10'
-                      }`}
-                    >
-                      {seat ? (
-                        <>
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div
-                              className="w-8 h-8 rounded-xl shrink-0"
-                              style={{ backgroundColor: seat.avatar.primaryColor }}
-                            />
-                            <div className="truncate">
-                              <div className="font-display font-bold text-sm truncate flex items-center gap-1.5">
-                                {seat.name}
-                                {seat.connected ? (
-                                  <Wifi className="w-3 h-3 text-emerald-400 shrink-0" />
-                                ) : (
-                                  <WifiOff className="w-3 h-3 text-red-400 shrink-0" />
-                                )}
-                              </div>
-                              <div className="text-[11px] text-zinc-400">
-                                {seat.isHost ? 'Host' : seat.isBot ? 'Bot IA' : seat.isReady ? 'Pronto' : 'Aguardando...'}
-                              </div>
-                            </div>
-                          </div>
-                          {isHost && !seat.isHost && (
-                            <button
-                              onClick={() => kickSeat(activeCode, idx)}
-                              className="p-1.5 rounded-lg hover:bg-red-600/20 text-zinc-400 hover:text-red-400"
-                              title="Remover da cadeira"
-                            >
-                              <UserX className="w-4 h-4" />
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        <span className="text-xs text-zinc-500 font-display">
-                          Cadeira {idx + 1} vazia
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {([0, 1, 2, 3] as const).map((seat) => {
+                    const p = connectedPlayers.find((cp) => cp.seatIndex === seat);
+                    const avatar = p
+                      ? AVATAR_PRESETS.find((a) => a.id === p.avatarId) ?? AVATAR_PRESETS[0]
+                      : null;
 
-              {/* Ações do Lobby */}
-              <div className="flex flex-wrap gap-2.5 pt-2">
-                {isHost ? (
-                  <>
-                    {seatCount < 4 && (
-                      <button
-                        onClick={() => fillEmptySeatsWithBots(activeCode, seats)}
-                        className="flex-1 py-3 rounded-xl bg-kpixel-surfaceLight hover:border-kpixel-orange border border-kpixel-border font-display font-bold text-xs flex items-center justify-center gap-2"
+                    return (
+                      <div
+                        key={seat}
+                        className={`px-3.5 py-3 rounded-xl border flex items-center justify-between ${
+                          p
+                            ? 'bg-kpixel-bg border-white/15'
+                            : 'bg-kpixel-bg/40 border-dashed border-white/10 text-zinc-500'
+                        }`}
                       >
-                        <Bot className="w-4 h-4 text-kpixel-orange" /> PREENCHER COM BOTS
-                      </button>
-                    )}
-                    <button
-                      disabled={!allReady}
-                      onClick={() => pushGameStateToRoom(activeCode, { phase: 'playing' })}
-                      className="flex-1 py-3 rounded-xl bg-halftone-orange disabled:opacity-40 text-black font-display font-bold text-sm flex items-center justify-center gap-2 shadow-kpixel-glow"
-                    >
-                      <Play className="w-4 h-4 fill-black" /> INICIAR PARTIDA
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    onClick={() =>
-                      toggleSeatReady(activeCode, mySeatIndex, !seats[String(mySeatIndex)]?.isReady)
-                    }
-                    className={`w-full py-3.5 rounded-2xl font-display font-bold text-sm ${
-                      seats[String(mySeatIndex)]?.isReady
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-halftone-orange text-black shadow-kpixel-glow'
-                    }`}
-                  >
-                    {seats[String(mySeatIndex)]?.isReady ? 'ESTOU PRONTO ✓' : 'MARCAR COMO PRONTO'}
-                  </button>
-                )}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
+                            style={{ backgroundColor: avatar ? avatar.primaryColor : '#272730' }}
+                          >
+                            {p ? p.name.slice(0, 2).toUpperCase() : seat + 1}
+                          </div>
+                          <div className="truncate">
+                            <div className="text-sm font-display font-bold truncate">
+                              {p ? p.name : fillWithBots ? 'Bot (Auto)' : 'Vaga Livre'}
+                            </div>
+                            <div className="text-[10px] text-zinc-400">Cadeira {seat + 1}</div>
+                          </div>
+                        </div>
+                        {p?.isHost && <Crown className="w-4 h-4 text-kpixel-orange shrink-0" />}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
+
+              {isHost ? (
+                <div className="space-y-3 pt-1">
+                  <label className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-kpixel-bg border border-kpixel-border cursor-pointer">
+                    <span className="text-xs font-medium text-zinc-200">
+                      Completar cadeiras vazias com Bots
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={fillWithBots}
+                      onChange={() => setFillWithBots((v) => !v)}
+                      className="w-4 h-4 accent-kpixel-orange"
+                    />
+                  </label>
+
+                  <button
+                    disabled={loading || (!fillWithBots && connectedPlayers.length < 2)}
+                    onClick={handleHostStartMatch}
+                    className="w-full py-3.5 rounded-2xl bg-halftone-orange hover:bg-kpixel-orangeHover disabled:opacity-40 text-black font-display font-black text-base flex items-center justify-center gap-2 shadow-kpixel-glow transition-transform hover:scale-[1.01]"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <Play className="w-5 h-5 fill-black" />
+                    )}
+                    INICIAR PARTIDA ONLINE
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-kpixel-bg border border-kpixel-border text-center flex items-center justify-center gap-2.5 text-sm text-zinc-300 font-display">
+                  <Loader2 className="w-4 h-4 text-kpixel-orange animate-spin" />
+                  <span>Aguardando o Host iniciar a partida...</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* TELA INICIAL: CRIAR OU ENTRAR POR CÓDIGO */
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-kpixel-bg border border-kpixel-border">
+                <button
+                  onClick={() => {
+                    soundFX.play('click');
+                    setError(null);
+                    setTab('create');
+                  }}
+                  className={`py-2.5 rounded-xl font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
+                    tab === 'create'
+                      ? 'bg-kpixel-orange text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <PlusCircle className="w-4 h-4" /> CRIAR SALA
+                </button>
+                <button
+                  onClick={() => {
+                    soundFX.play('click');
+                    setError(null);
+                    setTab('join');
+                  }}
+                  className={`py-2.5 rounded-xl font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
+                    tab === 'join'
+                      ? 'bg-kpixel-orange text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <LogIn className="w-4 h-4" /> ENTRAR COM CÓDIGO
+                </button>
+              </div>
+
+              {tab === 'create' ? (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                      Preset de Regras
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ['classic', 'Clássico'],
+                          ['kuno', 'Modo K-UNO ★'],
+                          ['chaos', 'Caos Total'],
+                        ] as [Exclude<RulePreset, 'custom'>, string][]
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          onClick={() => setRules(RULE_PRESETS[key])}
+                          className={`py-2.5 rounded-xl font-display font-bold text-xs uppercase border ${
+                            rules.preset === key
+                              ? 'bg-kpixel-orange text-black border-kpixel-orange'
+                              : 'bg-kpixel-bg text-zinc-300 border-kpixel-border'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                        Ambiente da Mesa
+                      </label>
+                      <select
+                        value={tableTheme}
+                        onChange={(e) => setTableTheme(e.target.value as TableTheme)}
+                        className="w-full px-3 py-2.5 rounded-xl bg-kpixel-bg border border-kpixel-border text-sm text-white"
+                      >
+                        <option value="kpixel_studio">Estúdio K-Pixel</option>
+                        <option value="classic_pub">Pub Clássico</option>
+                        <option value="neon_arena">Neon Arena</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                        Nível dos Bots (se houver)
+                      </label>
+                      <select
+                        value={botDifficulty}
+                        onChange={(e) => setBotDifficulty(e.target.value as BotDifficulty)}
+                        className="w-full px-3 py-2.5 rounded-xl bg-kpixel-bg border border-kpixel-border text-sm text-white"
+                      >
+                        <option value="casual">Casual</option>
+                        <option value="strategic">Estratégico</option>
+                        <option value="master">Mestre</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={loading || !firebaseReady}
+                    onClick={handleCreateRoom}
+                    className="w-full py-3.5 rounded-2xl bg-halftone-orange hover:bg-kpixel-orangeHover disabled:opacity-40 text-black font-display font-black text-sm flex items-center justify-center gap-2 shadow-kpixel-glow"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <PlusCircle className="w-4 h-4" />
+                    )}
+                    GERAR CÓDIGO DA SALA
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                      Código de 6 caracteres
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder="EX: K7P9XM"
+                      className="w-full px-4 py-3.5 rounded-2xl bg-kpixel-bg border border-kpixel-border focus:border-kpixel-orange outline-none font-display font-black text-2xl tracking-[0.25em] text-center text-white uppercase"
+                    />
+                  </div>
+
+                  <button
+                    disabled={loading || !firebaseReady || joinCodeInput.trim().length < 4}
+                    onClick={handleJoinRoom}
+                    className="w-full py-3.5 rounded-2xl bg-halftone-orange hover:bg-kpixel-orangeHover disabled:opacity-40 text-black font-display font-black text-sm flex items-center justify-center gap-2 shadow-kpixel-glow"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <LogIn className="w-4 h-4" />
+                    )}
+                    ENTRAR NA SALA
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
