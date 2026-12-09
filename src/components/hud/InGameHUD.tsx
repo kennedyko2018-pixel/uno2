@@ -15,6 +15,7 @@ import {
   Send,
   X,
   CopyCheck,
+  Sparkles,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -56,6 +57,8 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     activeColor,
     pendingDrawCount,
     selectedCardIds,
+    recentlyDrawnCardId,
+    turnNotice,
     pendingTargetAction,
     nineChallenge,
     rules,
@@ -64,6 +67,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     winnerId,
     drawFromDeck,
     passTurn,
+    handleLocalCardClick,
     selectAllMatchingValue,
     clearSelection,
     playSelectedCards,
@@ -90,6 +94,11 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
           .map((id) => localPlayer.hand.find((c) => c.id === id))
           .filter((c): c is Card => Boolean(c))
       : [];
+
+  const recentlyDrawnCard =
+    localPlayer && recentlyDrawnCardId
+      ? localPlayer.hand.find((c) => c.id === recentlyDrawnCardId) ?? null
+      : null;
 
   const totalSameValueInHand =
     localPlayer && selectedCards.length > 0
@@ -146,7 +155,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         <div
           className={`kpixel-panel px-3.5 py-2.5 flex items-center gap-3.5 pointer-events-auto border-2 ${activeBadge.ring}`}
         >
-          {/* Mini-representação visual da carta do topo da mesa */}
           {topDiscard && (
             <div
               className={`w-10 h-14 rounded-lg border-2 ${topCardBg} flex flex-col items-center justify-center shadow-lg shrink-0 relative overflow-hidden`}
@@ -162,7 +170,9 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
                 </span>
               </div>
               {topDiscard.color === 'wild' && (
-                <span className={`absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full ${activeBadge.bg} border border-white`} />
+                <span
+                  className={`absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full ${activeBadge.bg} border border-white`}
+                />
               )}
             </div>
           )}
@@ -177,7 +187,8 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </div>
             {topDiscard && (
               <div className="text-[11px] text-zinc-400 font-medium">
-                Na mesa: <span className="text-zinc-200 font-semibold">{getCardLabel(topDiscard.value)}</span>
+                Na mesa:{' '}
+                <span className="text-zinc-200 font-semibold">{getCardLabel(topDiscard.value)}</span>
               </div>
             )}
           </div>
@@ -201,7 +212,11 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             className="p-2.5 rounded-xl kpixel-panel hover:border-kpixel-orange transition-colors"
             title="Silenciar"
           >
-            {audio.muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            {audio.muted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className="w-4 h-4" />
+            )}
           </button>
           <button
             onClick={onOpenSettings}
@@ -222,6 +237,59 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
           </button>
         </div>
       </div>
+
+      {/* AVISO INTELIGENTE DE TURNO (Compra Automática / Passe Automático / Decisão após Compra) */}
+      {turnNotice && selectedCards.length === 0 && (
+        <div className="fixed top-20 md:top-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[92vw]">
+          {turnNotice.variant === 'playable_drawn' && isMyTurn && localPlayer ? (
+            <div className="kpixel-panel border-2 border-kpixel-orange px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-kpixel-glow">
+              <div className="flex items-center gap-2 text-xs md:text-sm font-display font-bold text-white">
+                <Sparkles className="w-4 h-4 text-kpixel-orange shrink-0" />
+                <span>{turnNotice.message}</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {recentlyDrawnCard && (
+                  <button
+                    onClick={() => handleLocalCardClick(recentlyDrawnCard.id)}
+                    className="px-4 py-2 rounded-xl bg-halftone-orange hover:bg-kpixel-orangeHover text-black font-display font-black text-xs flex items-center gap-1.5 shadow-kpixel-glow transition-transform hover:scale-105 active:scale-95"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    JOGAR {getCardLabel(recentlyDrawnCard.value).toUpperCase()}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    soundFX.play('click');
+                    passTurn(localPlayer.id);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-kpixel-surfaceLight hover:bg-white/15 border border-white/20 text-white font-display font-bold text-xs flex items-center gap-1.5 transition-colors"
+                >
+                  <SkipForward className="w-3.5 h-3.5 text-kpixel-orange" />
+                  PASSAR A VEZ
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`kpixel-panel px-5 py-3 flex items-center gap-3 border-2 shadow-2xl ${
+                turnNotice.variant === 'auto_draw'
+                  ? 'border-kpixel-orange text-white shadow-kpixel-glow'
+                  : 'border-rose-500/80 text-zinc-100'
+              }`}
+            >
+              {turnNotice.variant === 'auto_draw' ? (
+                <Layers className="w-5 h-5 text-kpixel-orange animate-bounce shrink-0" />
+              ) : (
+                <SkipForward className="w-5 h-5 text-rose-400 animate-pulse shrink-0" />
+              )}
+              <span className="font-display font-bold text-xs md:text-sm tracking-wide">
+                {turnNotice.message}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* BARRA DE SELEÇÃO MÚLTIPLA */}
       {isMyTurn && selectedCards.length > 0 && (
@@ -360,16 +428,19 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
             </button>
           )}
 
+          {/* Compra estratégica sempre liberada no turno (mesmo tendo cartas jogáveis) */}
           {isMyTurn && localPlayer && !hasDrawnThisTurn && (
             <button
               onClick={() => drawFromDeck(localPlayer.id)}
               className="px-4 py-2.5 rounded-2xl kpixel-panel hover:border-kpixel-orange text-white font-display font-bold text-xs flex items-center gap-2 transition-transform hover:scale-105"
+              title="Comprar uma carta do monte (estratégia ou sem jogada)"
             >
               <Layers className="w-4 h-4 text-kpixel-orange" />
               {pendingDrawCount > 0 ? `COMPRAR +${pendingDrawCount}` : 'COMPRAR CARTA'}
             </button>
           )}
 
+          {/* Opção de passar a vez após comprar uma carta jogável */}
           {isMyTurn && localPlayer && hasDrawnThisTurn && (
             <button
               onClick={() => {
