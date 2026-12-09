@@ -31,6 +31,17 @@ import {
   pickRandomQuote,
 } from '@/engine/botAI';
 import { soundFX } from '@/lib/audio';
+import { getLocalPlayerUid } from '@/lib/firebase';
+import {
+  clearRoomActions,
+  MultiplayerAction,
+  publishRoomGameState,
+  RoomPlayer,
+  sendPlayerAction,
+  subscribeToRoomActions,
+  subscribeToRoomGameState,
+  SyncedGameState,
+} from '@/lib/multiplayer';
 import { useSettingsStore } from './useSettingsStore';
 import { useProfileStore } from './useProfileStore';
 
@@ -42,17 +53,34 @@ export interface StartMatchConfig {
   customPlayers?: Player[];
 }
 
+export interface StartOnlineHostConfig {
+  roomCode: string;
+  roomPlayers: RoomPlayer[];
+  rules: GameRules;
+  tableTheme: TableTheme;
+  fillWithBots: boolean;
+  botDifficulty: BotDifficulty;
+}
+
 export interface TurnNotice {
   message: string;
   variant: 'auto_draw' | 'auto_pass' | 'playable_drawn';
+  targetPlayerId?: string | null;
 }
 
 interface GameStore extends GameStateSnapshot {
+  localPlayerId: string;
+  onlineRoomCode: string | null;
+  isOnlineHost: boolean;
+  syncVersion: number;
   localCardsPlayedCount: number;
   hasDrawnThisTurn: boolean;
   recentlyDrawnCardId: string | null;
+  recentlyDrawnByPlayerId: string | null;
   turnNotice: TurnNotice | null;
   startMatch: (config: StartMatchConfig) => void;
+  startOnlineHostMatch: (config: StartOnlineHostConfig) => Promise<void>;
+  joinOnlineGuestMatch: (roomCode: string, initialState?: SyncedGameState) => void;
   returnToMenu: () => void;
   handleLocalCardClick: (cardId: string) => void;
   selectAllMatchingValue: () => void;
@@ -73,6 +101,8 @@ interface GameStore extends GameStateSnapshot {
 let botTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let autoTurnTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let nineBotTimeouts: ReturnType<typeof setTimeout>[] = [];
+let unsubActions: (() => void) | null = null;
+let unsubGameState: (() => void) | null = null;
 
 function clearScheduledBot() {
   if (botTimeoutId) {
@@ -91,6 +121,17 @@ function clearAutoTurnTimer() {
 function clearNineTimers() {
   nineBotTimeouts.forEach((t) => clearTimeout(t));
   nineBotTimeouts = [];
+}
+
+function clearOnlineListeners() {
+  if (unsubActions) {
+    unsubActions();
+    unsubActions = null;
+  }
+  if (unsubGameState) {
+    unsubGameState();
+    unsubGameState = null;
+  }
 }
 
 function clearAllTimers() {
@@ -132,6 +173,52 @@ const INITIAL_STATE: GameStateSnapshot = {
 };
 
 export const useGameStore = create<GameStore>((set, get) => {
+  const isOnlineGuest = () => {
+    const s = get();
+    return Boolean(s.onlineRoomCode && !s.isOnlineHost);
+  };
+
+  /** Publica o estado oficial no Firebase quando somos o Host da sala online */
+  const broadcastHostState = (roomStatus?: 'waiting' | 'playing' | 'finished') => {
+    const s = get();
+    if (!s.onlineRoomCode || !s.isOnlineHost) return;
+
+    const nextVersion = s.syncVersion + 1;
+    set({ syncVersion: nextVersion });
+
+    // Nunca envia fases de modal local do Host ('choosing_color' / 'choosing_target') para os convidados
+    const syncedPhase =
+      s.phase === 'choosing_color' || s.phase === 'choosing_target' ? 'playing' : s.phase;
+
+    const payload: SyncedGameState = {
+      syncVersion: nextVersion,
+      phase: syncedPhase,
+      players: s.players,
+      currentTurnIndex: s.currentTurnIndex,
+      direction: s.direction,
+      drawPile: s.drawPile,
+      discardPile: s.discardPile,
+      activeColor: s.activeColor,
+      pendingDrawCount: s.pendingDrawCount,
+      nineChallenge: s.nineChallenge,
+      lastActionBy: s.lastActionBy,
+      winnerId: s.winnerId,
+      rules: s.rules,
+      tableTheme: s.tableTheme,
+      flyingCards: s.flyingCards,
+      cameraShakeIntensity: s.cameraShakeIntensity,
+      actionLog: s.actionLog,
+      hasDrawnThisTurn: s.hasDrawnThisTurn,
+      recentlyDrawnCardId: s.recentlyDrawnCardId,
+      recentlyDrawnByPlayerId: s.recentlyDrawnByPlayerId,
+      turnNoticePlayerId: s.turnNotice?.targetPlayerId ?? null,
+      turnNoticeMessage: s.turnNotice?.message ?? null,
+      turnNoticeVariant: s.turnNotice?.variant ?? null,
+    };
+
+    publishRoomGameState(s.onlineRoomCode, payload, roomStatus).catch(() => {});
+  };
+
   const scheduleBotTurn = (currentPlayer: Player) => {
     const state = get();
     const topDiscard = state.discardPile[state.discardPile.length - 1];
@@ -142,6 +229,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         p.id === currentPlayer.id ? { ...p, animationState: 'thinking' } : p
       ),
     }));
+    broadcastHostState();
 
     const decision = decideBotMove(
       currentPlayer,
@@ -175,10 +263,10 @@ export const useGameStore = create<GameStore>((set, get) => {
   };
 
   /**
-   * Orquestra o início de cada turno:
-   * - Se for Bot: agenda jogada da IA.
-   * - Se for Humano: verifica se há cartas jogáveis. Caso não haja nenhuma
-   *   (sem defesa contra +2/+4 ou sem carta normal), exibe aviso e compra em ~900ms.
+   * Orquestra início do turno (executado no solo ou pelo Host no online):
+   * - Se Bot: agenda jogada da IA.
+   * - Se Humano (local ou convidado online): verifica se tem cartas jogáveis;
+   *   se não tiver, exibe aviso direcionado e dispara compra automática em ~900ms.
    */
   const scheduleTurnFlowIfNeeded = () => {
     clearScheduledBot();
@@ -186,6 +274,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     const state = get();
     if (state.phase !== 'playing') return;
+    if (state.onlineRoomCode && !state.isOnlineHost) return;
 
     const currentPlayer = state.players[state.currentTurnIndex];
     if (!currentPlayer) return;
@@ -221,8 +310,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         turnNotice: {
           message: noticeMessage,
           variant: 'auto_draw',
+          targetPlayerId: currentPlayer.id,
         },
       });
+      broadcastHostState();
 
       const expectedPlayerId = currentPlayer.id;
       autoTurnTimeoutId = setTimeout(() => {
@@ -234,7 +325,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         ) {
           return;
         }
-        get().drawFromDeck(expectedPlayerId);
+        executeAuthoritativeDraw(expectedPlayerId);
       }, 900);
     }
   };
@@ -253,6 +344,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           : p
       ),
     }));
+    broadcastHostState();
 
     setTimeout(() => {
       set((s) => ({
@@ -263,6 +355,7 @@ export const useGameStore = create<GameStore>((set, get) => {
             : p
         ),
       }));
+      broadcastHostState();
     }, 1800);
   };
 
@@ -279,6 +372,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       phase: 'nine_challenge',
       turnNotice: null,
       recentlyDrawnCardId: null,
+      recentlyDrawnByPlayerId: null,
       nineChallenge: {
         id: challengeId,
         nineCount,
@@ -293,6 +387,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         ...s.actionLog,
       ].slice(0, 12),
     }));
+    broadcastHostState();
 
     state.players.forEach((p) => {
       if (!p.isBot) return;
@@ -304,7 +399,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const timer = setTimeout(() => {
         const fresh = get();
         if (fresh.phase !== 'nine_challenge' || fresh.nineChallenge?.id !== challengeId) return;
-        get().pressNineButton(p.id);
+        executeAuthoritativeNinePress(p.id);
       }, reactionMs);
 
       nineBotTimeouts.push(timer);
@@ -508,26 +603,33 @@ export const useGameStore = create<GameStore>((set, get) => {
       pendingTargetAction: null,
       hasDrawnThisTurn: false,
       recentlyDrawnCardId: null,
+      recentlyDrawnByPlayerId: null,
       turnNotice: null,
       discardPile: [...s.discardPile, ...decoratedDiscards],
       lastActionBy: playerId,
       winnerId: hasWon ? playerId : null,
       flyingCards: [...s.flyingCards, ...flyingAnims],
-      localCardsPlayedCount: !player.isBot
-        ? s.localCardsPlayedCount + discardedCards.length
-        : s.localCardsPlayedCount,
+      localCardsPlayedCount:
+        playerId === s.localPlayerId
+          ? s.localCardsPlayedCount + discardedCards.length
+          : s.localCardsPlayedCount,
       actionLog: [makeLog(logMsg, nextActiveColor), ...s.actionLog].slice(0, 12),
     }));
+    broadcastHostState(hasWon ? 'finished' : undefined);
 
     if (hasWon) {
       clearAllTimers();
       soundFX.play('win');
-      useProfileStore.getState().recordGameResult(!player.isBot, get().localCardsPlayedCount);
+      const fresh = get();
+      useProfileStore
+        .getState()
+        .recordGameResult(playerId === fresh.localPlayerId, fresh.localCardsPlayedCount);
       set((s) => ({
         players: s.players.map((p) =>
           p.id === playerId ? { ...p, animationState: 'celebrating', speechBubble: 'VITÓRIA!' } : p
         ),
       }));
+      broadcastHostState('finished');
       return;
     }
 
@@ -555,16 +657,459 @@ export const useGameStore = create<GameStore>((set, get) => {
         phase: s.phase === 'round_over' ? 'round_over' : 'playing',
         currentTurnIndex: nextTurnIdx,
       }));
+      broadcastHostState();
       scheduleTurnFlowIfNeeded();
     }, waitMs);
   };
 
-  const dispatchLocalCards = (player: Player, cards: Card[]) => {
+  const executeAuthoritativeDraw = (playerId: string) => {
+    clearAutoTurnTimer();
+    const state = get();
+    if (state.phase !== 'playing' || state.hasDrawnThisTurn) return;
+
+    const playerIdx = state.players.findIndex((p) => p.id === playerId);
+    if (playerIdx !== state.currentTurnIndex) return;
+
+    const player = state.players[playerIdx];
+    const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
+
+    soundFX.play('card_draw');
+
+    let drawPile = [...state.drawPile];
+    let discardPile = [...state.discardPile];
+    const wasPenaltyDraw = state.pendingDrawCount > 0;
+    const cardsToDraw = wasPenaltyDraw ? state.pendingDrawCount : 1;
+    const drawn: Card[] = [];
+
+    const topDiscard = discardPile[discardPile.length - 1];
+    const maxDraws = wasPenaltyDraw
+      ? cardsToDraw
+      : state.rules.drawUntilPlayable
+      ? state.rules.maxDrawLimit
+      : 1;
+
+    for (let i = 0; i < maxDraws; i++) {
+      if (drawPile.length === 0) {
+        const reshuffled = reshuffleDiscardIntoDraw(discardPile);
+        drawPile = reshuffled.newDrawPile;
+        discardPile = reshuffled.newDiscardPile;
+      }
+      const popped = drawPile.pop();
+      if (!popped) break;
+      drawn.push(popped);
+
+      if (
+        !wasPenaltyDraw &&
+        state.rules.drawUntilPlayable &&
+        isCardPlayable(popped, topDiscard, state.activeColor, 0, state.rules)
+      ) {
+        break;
+      }
+    }
+
+    const newHand =
+      !player.isBot && autoSort ? sortHand([...player.hand, ...drawn]) : [...player.hand, ...drawn];
+
+    const missingColors = Array.from(
+      new Set([...(player.knownMissingColors ?? []), state.activeColor])
+    ).slice(-2);
+
+    const playableDrawnCard = !wasPenaltyDraw
+      ? drawn.find((c) => isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules))
+      : undefined;
+
+    const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
+
+    const flyingAnim = drawn[0]
+      ? {
+          id: `draw_${Date.now()}`,
+          card: drawn[0],
+          fromSeat: 'deck' as const,
+          toSeat: player.seatIndex,
+          startedAt: Date.now(),
+          durationMs: 400,
+        }
+      : null;
+
+    set((s) => ({
+      phase: 'animating',
+      drawPile,
+      discardPile,
+      pendingDrawCount: 0,
+      selectedCardIds: [],
+      turnNotice: null,
+      recentlyDrawnCardId: null,
+      recentlyDrawnByPlayerId: null,
+      flyingCards: flyingAnim ? [...s.flyingCards, flyingAnim] : s.flyingCards,
+      players: s.players.map((p) =>
+        p.id === playerId
+          ? {
+              ...p,
+              hand: newHand,
+              hasCalledKuno: false,
+              animationState: 'drawing',
+              knownMissingColors: missingColors,
+            }
+          : p
+      ),
+      actionLog: [
+        makeLog(
+          `${player.name} comprou ${drawn.length} carta${drawn.length > 1 ? 's' : ''}.`,
+          wasPenaltyDraw ? 'red' : undefined
+        ),
+        ...s.actionLog,
+      ].slice(0, 12),
+    }));
+    broadcastHostState();
+
+    setTimeout(() => {
+      if (playableDrawnCard) {
+        set((s) => ({
+          phase: 'playing',
+          hasDrawnThisTurn: true,
+          recentlyDrawnCardId: !player.isBot ? playableDrawnCard.id : null,
+          recentlyDrawnByPlayerId: !player.isBot ? player.id : null,
+          turnNotice: !player.isBot
+            ? {
+                message: `Você comprou ${getCardLabel(playableDrawnCard.value)}! Jogue a carta destacada ou passe a vez.`,
+                variant: 'playable_drawn',
+                targetPlayerId: player.id,
+              }
+            : null,
+          flyingCards: flyingAnim
+            ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
+            : s.flyingCards,
+          players: s.players.map((p) =>
+            p.id === playerId ? { ...p, animationState: 'idle' } : p
+          ),
+          actionLog: !player.isBot
+            ? [makeLog(`${player.name} comprou uma carta jogável!`, 'orange'), ...s.actionLog].slice(0, 12)
+            : s.actionLog,
+        }));
+        broadcastHostState();
+
+        if (player.isBot) {
+          botTimeoutId = setTimeout(() => {
+            const bestColor =
+              playableDrawnCard.color === 'wild'
+                ? CARD_COLORS[Math.floor(Math.random() * CARD_COLORS.length)]
+                : undefined;
+            const opponents = get().players.filter((p) => p.id !== player.id);
+            const targetId =
+              playableDrawnCard.value === 'wild_sniper' ||
+              (get().rules.sevenZero && playableDrawnCard.value === '7')
+                ? opponents[0]?.id
+                : undefined;
+            get().playCard(player.id, playableDrawnCard.id, bestColor, targetId);
+          }, 650);
+        }
+        return;
+      }
+
+      if (!player.isBot && !wasPenaltyDraw) {
+        set((s) => ({
+          phase: 'animating',
+          hasDrawnThisTurn: true,
+          recentlyDrawnCardId: null,
+          recentlyDrawnByPlayerId: null,
+          turnNotice: {
+            message: 'Carta não jogável — passando a vez...',
+            variant: 'auto_pass',
+            targetPlayerId: player.id,
+          },
+          flyingCards: flyingAnim
+            ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
+            : s.flyingCards,
+          players: s.players.map((p) =>
+            p.id === playerId ? { ...p, animationState: 'idle' } : p
+          ),
+        }));
+        broadcastHostState();
+
+        autoTurnTimeoutId = setTimeout(() => {
+          set((s) => ({
+            phase: s.phase === 'round_over' ? 'round_over' : 'playing',
+            currentTurnIndex: nextTurnIdx,
+            hasDrawnThisTurn: false,
+            turnNotice: null,
+          }));
+          broadcastHostState();
+          scheduleTurnFlowIfNeeded();
+        }, 1000);
+        return;
+      }
+
+      set((s) => ({
+        phase: 'playing',
+        currentTurnIndex: nextTurnIdx,
+        hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        recentlyDrawnByPlayerId: null,
+        turnNotice: null,
+        flyingCards: flyingAnim
+          ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
+          : s.flyingCards,
+        players: s.players.map((p) =>
+          p.id === playerId ? { ...p, animationState: 'idle' } : p
+        ),
+      }));
+      broadcastHostState();
+      scheduleTurnFlowIfNeeded();
+    }, 560);
+  };
+
+  const executeAuthoritativePass = (playerId: string) => {
+    clearAutoTurnTimer();
+    const state = get();
+    if (state.phase !== 'playing' || !state.hasDrawnThisTurn) return;
+    const playerIdx = state.players.findIndex((p) => p.id === playerId);
+    if (playerIdx !== state.currentTurnIndex) return;
+
+    const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
+    set((s) => ({
+      currentTurnIndex: nextTurnIdx,
+      hasDrawnThisTurn: false,
+      recentlyDrawnCardId: null,
+      recentlyDrawnByPlayerId: null,
+      turnNotice: null,
+      selectedCardIds: [],
+      actionLog: [makeLog(`${s.players[playerIdx].name} passou a vez.`), ...s.actionLog].slice(0, 12),
+    }));
+    broadcastHostState();
+    scheduleTurnFlowIfNeeded();
+  };
+
+  const executeAuthoritativeNinePress = (playerId: string) => {
+    const state = get();
+    const challenge = state.nineChallenge;
+    if (state.phase !== 'nine_challenge' || !challenge || challenge.loserId) return;
+    if (challenge.pressedPlayerIds.includes(playerId)) return;
+
+    if (playerId === state.localPlayerId) {
+      soundFX.play('click');
+    }
+
+    const newPressed = [...challenge.pressedPlayerIds, playerId];
+    const remaining = state.players.filter((p) => !newPressed.includes(p.id));
+
+    if (remaining.length <= 1) {
+      clearNineTimers();
+      const loser = remaining[0];
+      if (!loser) return;
+
+      const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
+      let drawPile = [...state.drawPile];
+      let discardPile = [...state.discardPile];
+      const penaltyCards: Card[] = [];
+
+      for (let i = 0; i < challenge.nineCount; i++) {
+        if (drawPile.length === 0) {
+          const reshuffled = reshuffleDiscardIntoDraw(discardPile);
+          drawPile = reshuffled.newDrawPile;
+          discardPile = reshuffled.newDiscardPile;
+        }
+        const popped = drawPile.pop();
+        if (popped) penaltyCards.push(popped);
+      }
+
+      set((s) => ({
+        drawPile,
+        discardPile,
+        nineChallenge: {
+          ...challenge,
+          pressedPlayerIds: newPressed,
+          loserId: loser.id,
+        },
+        players: s.players.map((p) =>
+          p.id === loser.id
+            ? {
+                ...p,
+                hand:
+                  !p.isBot && autoSort
+                    ? sortHand([...p.hand, ...penaltyCards])
+                    : [...p.hand, ...penaltyCards],
+                hasCalledKuno: false,
+              }
+            : p
+        ),
+        actionLog: [
+          makeLog(
+            `${loser.name} foi o último no 9 e comeu +${challenge.nineCount}!`,
+            'red'
+          ),
+          ...s.actionLog,
+        ].slice(0, 12),
+      }));
+      broadcastHostState();
+
+      triggerAngryReaction(loser.id, 0.35, `Demorei! +${challenge.nineCount}`);
+
+      setTimeout(() => {
+        set((s) => ({
+          phase: s.phase === 'round_over' ? 'round_over' : 'playing',
+          nineChallenge: null,
+          currentTurnIndex: challenge.nextTurnIndexAfter,
+          players: s.players.map((p) =>
+            p.speechBubble === 'Bati!' ? { ...p, speechBubble: null } : p
+          ),
+        }));
+        broadcastHostState();
+        scheduleTurnFlowIfNeeded();
+      }, 1350);
+      return;
+    }
+
+    set((s) => ({
+      nineChallenge: {
+        ...challenge,
+        pressedPlayerIds: newPressed,
+      },
+      players: s.players.map((p) =>
+        p.id === playerId && p.id !== s.localPlayerId ? { ...p, speechBubble: 'Bati!' } : p
+      ),
+    }));
+    broadcastHostState();
+  };
+
+  const executeAuthoritativeCallKuno = (playerId: string) => {
+    soundFX.play('kuno');
+    set((s) => ({
+      players: s.players.map((p) =>
+        p.id === playerId
+          ? {
+              ...p,
+              hasCalledKuno: true,
+              speechBubble: pickRandomQuote(CELEBRATE_QUOTES),
+            }
+          : p
+      ),
+      actionLog: [
+        makeLog(
+          `${s.players.find((p) => p.id === playerId)?.name ?? 'Jogador'} gritou K-UNO!`,
+          'orange'
+        ),
+        ...s.actionLog,
+      ].slice(0, 12),
+    }));
+    broadcastHostState();
+
+    setTimeout(() => {
+      set((s) => ({
+        players: s.players.map((p) =>
+          p.id === playerId ? { ...p, speechBubble: null } : p
+        ),
+      }));
+      broadcastHostState();
+    }, 1800);
+  };
+
+  const executeAuthoritativeCatchKuno = (targetId: string) => {
+    const state = get();
+    const target = state.players.find((p) => p.id === targetId);
+    if (!target || target.hand.length !== 1 || target.hasCalledKuno) return;
+
+    let drawPile = [...state.drawPile];
+    let discardPile = [...state.discardPile];
+    const penaltyCards: Card[] = [];
+
+    for (let i = 0; i < 2; i++) {
+      if (drawPile.length === 0) {
+        const reshuffled = reshuffleDiscardIntoDraw(discardPile);
+        drawPile = reshuffled.newDrawPile;
+        discardPile = reshuffled.newDiscardPile;
+      }
+      const popped = drawPile.pop();
+      if (popped) penaltyCards.push(popped);
+    }
+
+    set((s) => ({
+      drawPile,
+      discardPile,
+      players: s.players.map((p) =>
+        p.id === targetId ? { ...p, hand: [...p.hand, ...penaltyCards] } : p
+      ),
+      actionLog: [
+        makeLog(`${target.name} esqueceu o K-UNO e levou +2!`, 'orange'),
+        ...s.actionLog,
+      ].slice(0, 12),
+    }));
+    broadcastHostState();
+    triggerAngryReaction(targetId, 0.3);
+  };
+
+  const executeAuthoritativeJumpIn = (playerId: string, cardId: string) => {
+    const state = get();
+    if (state.phase !== 'playing' || !state.rules.jumpIn) return;
+    const playerIdx = state.players.findIndex((p) => p.id === playerId);
+    if (playerIdx === -1 || playerIdx === state.currentTurnIndex) return;
+
+    const card = state.players[playerIdx].hand.find((c) => c.id === cardId);
+    const topDiscard = state.discardPile[state.discardPile.length - 1];
+    if (!card || !topDiscard || !canJumpIn(card, topDiscard, state.rules)) return;
+
+    clearAllTimers();
+    set({
+      currentTurnIndex: playerIdx,
+      selectedCardIds: [],
+      turnNotice: null,
+      recentlyDrawnCardId: null,
+      recentlyDrawnByPlayerId: null,
+    });
+    resolvePlayedCards(playerId, [card]);
+  };
+
+  /** Processa ações enviadas pelos convidados na fila rooms/{code}/actions (apenas no Host) */
+  const handleRemoteActionOnHost = (action: MultiplayerAction) => {
+    const state = get();
+    if (!state.isOnlineHost) return;
+
+    if (action.type === 'play_cards') {
+      if (state.phase !== 'playing') return;
+      const currentPlayer = state.players[state.currentTurnIndex];
+      if (!currentPlayer || currentPlayer.id !== action.playerId) return;
+
+      const topDiscard = state.discardPile[state.discardPile.length - 1];
+      if (!topDiscard) return;
+
+      const cards = (action.cardIds ?? [])
+        .map((id) => currentPlayer.hand.find((c) => c.id === id))
+        .filter((c): c is Card => Boolean(c));
+
+      if (cards.length === 0) return;
+
+      const hasValidBase = cards.some((c) =>
+        isCardPlayable(c, topDiscard, state.activeColor, state.pendingDrawCount, state.rules)
+      );
+      if (!hasValidBase) return;
+
+      resolvePlayedCards(action.playerId, cards, action.chosenColor, action.targetPlayerId);
+    } else if (action.type === 'draw') {
+      executeAuthoritativeDraw(action.playerId);
+    } else if (action.type === 'pass') {
+      executeAuthoritativePass(action.playerId);
+    } else if (action.type === 'call_kuno') {
+      executeAuthoritativeCallKuno(action.playerId);
+    } else if (action.type === 'catch_kuno') {
+      executeAuthoritativeCatchKuno(action.targetId);
+    } else if (action.type === 'press_nine') {
+      executeAuthoritativeNinePress(action.playerId);
+    } else if (action.type === 'jump_in') {
+      executeAuthoritativeJumpIn(action.playerId, action.cardId);
+    }
+  };
+
+  /** Despacha cartas já validadas do jogador local (solo, Host ou convidado online) */
+  const dispatchLocalCards = (
+    player: Player,
+    cards: Card[],
+    chosenColor?: CardColor,
+    targetPlayerId?: string
+  ) => {
     clearAutoTurnTimer();
     const state = get();
     const topCard = cards[cards.length - 1];
 
-    if (topCard.color === 'wild') {
+    if (topCard.color === 'wild' && !chosenColor) {
       set({
         phase: 'choosing_color',
         pendingWildCards: cards,
@@ -575,11 +1120,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       return;
     }
 
-    if (state.rules.sevenZero && topCard.value === '7') {
+    if (
+      !targetPlayerId &&
+      (topCard.value === 'wild_sniper' || (state.rules.sevenZero && topCard.value === '7'))
+    ) {
       set({
         phase: 'choosing_target',
         pendingTargetCards: cards,
-        pendingTargetAction: 'swap_hand',
+        pendingTargetAction: topCard.value === 'wild_sniper' ? 'sniper_draw4' : 'swap_hand',
         selectedCardIds: [],
         turnNotice: null,
         recentlyDrawnCardId: null,
@@ -587,18 +1135,105 @@ export const useGameStore = create<GameStore>((set, get) => {
       return;
     }
 
-    resolvePlayedCards(player.id, cards);
+    if (isOnlineGuest() && state.onlineRoomCode) {
+      soundFX.play('card_play');
+      set((s) => ({
+        phase: 'playing',
+        selectedCardIds: [],
+        pendingWildCards: null,
+        pendingTargetCards: null,
+        pendingTargetAction: null,
+        localCardsPlayedCount: s.localCardsPlayedCount + cards.length,
+      }));
+      sendPlayerAction(state.onlineRoomCode, {
+        type: 'play_cards',
+        playerId: player.id,
+        cardIds: cards.map((c) => c.id),
+        chosenColor,
+        targetPlayerId,
+        createdAt: Date.now(),
+      }).catch(() => {});
+      return;
+    }
+
+    resolvePlayedCards(player.id, cards, chosenColor, targetPlayerId);
+  };
+
+  /** Aplica o estado recebido do Host nos clientes convidados */
+  const applyRemoteSyncedState = (remote: SyncedGameState) => {
+    const prev = get();
+    if (remote.syncVersion < prev.syncVersion) return;
+
+    const myId = prev.localPlayerId;
+    const isMyTurnRemote =
+      remote.phase === 'playing' && remote.players[remote.currentTurnIndex]?.id === myId;
+
+    // Preserva modal local de escolha de cor/alvo se o convidado ainda está escolhendo no próprio turno
+    const keepLocalModal =
+      isMyTurnRemote && (prev.phase === 'choosing_color' || prev.phase === 'choosing_target');
+
+    const myNotice: TurnNotice | null =
+      remote.turnNoticeMessage &&
+      remote.turnNoticeVariant &&
+      (!remote.turnNoticePlayerId || remote.turnNoticePlayerId === myId)
+        ? {
+            message: remote.turnNoticeMessage,
+            variant: remote.turnNoticeVariant,
+            targetPlayerId: remote.turnNoticePlayerId,
+          }
+        : null;
+
+    // Registra vitória/derrota local quando a partida online termina
+    if (remote.phase === 'round_over' && prev.phase !== 'round_over' && remote.winnerId) {
+      soundFX.play('win');
+      useProfileStore
+        .getState()
+        .recordGameResult(remote.winnerId === myId, prev.localCardsPlayedCount);
+    }
+
+    set({
+      syncVersion: remote.syncVersion,
+      phase: keepLocalModal ? prev.phase : remote.phase,
+      players: remote.players,
+      currentTurnIndex: remote.currentTurnIndex,
+      direction: remote.direction,
+      drawPile: remote.drawPile,
+      discardPile: remote.discardPile,
+      activeColor: remote.activeColor,
+      pendingDrawCount: remote.pendingDrawCount,
+      nineChallenge: remote.nineChallenge,
+      lastActionBy: remote.lastActionBy,
+      winnerId: remote.winnerId,
+      rules: remote.rules,
+      tableTheme: remote.tableTheme,
+      flyingCards: remote.flyingCards,
+      cameraShakeIntensity: remote.cameraShakeIntensity,
+      actionLog: remote.actionLog,
+      hasDrawnThisTurn: remote.hasDrawnThisTurn,
+      recentlyDrawnCardId:
+        remote.recentlyDrawnByPlayerId === myId ? remote.recentlyDrawnCardId : null,
+      recentlyDrawnByPlayerId: remote.recentlyDrawnByPlayerId,
+      turnNotice: myNotice,
+      selectedCardIds: isMyTurnRemote ? prev.selectedCardIds : [],
+    });
   };
 
   return {
     ...INITIAL_STATE,
+    localPlayerId: 'player_0',
+    onlineRoomCode: null,
+    isOnlineHost: false,
+    syncVersion: 0,
     localCardsPlayedCount: 0,
     hasDrawnThisTurn: false,
     recentlyDrawnCardId: null,
+    recentlyDrawnByPlayerId: null,
     turnNotice: null,
 
     startMatch: ({ playerCount, botDifficulty, rules, tableTheme, customPlayers }) => {
       clearAllTimers();
+      clearOnlineListeners();
+
       const deck = createDeck(rules.enableKunoCards);
       const profile = useProfileStore.getState();
       const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
@@ -619,7 +1254,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           const isBot = idx !== 0;
           const hand = deck.splice(0, 7);
           return {
-            id: isBot ? `bot_${seatIndex}` : 'local_player',
+            id: isBot ? `bot_${seatIndex}` : 'player_0',
             name: isBot ? botNames[idx - 1] : profile.name,
             seatIndex,
             isBot,
@@ -645,6 +1280,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         ...INITIAL_STATE,
         phase: 'playing',
+        localPlayerId: 'player_0',
+        onlineRoomCode: null,
+        isOnlineHost: false,
+        syncVersion: 0,
         players,
         currentTurnIndex: 0,
         drawPile: deck,
@@ -655,21 +1294,162 @@ export const useGameStore = create<GameStore>((set, get) => {
         localCardsPlayedCount: 0,
         hasDrawnThisTurn: false,
         recentlyDrawnCardId: null,
+        recentlyDrawnByPlayerId: null,
         turnNotice: null,
         actionLog: [makeLog('Partida iniciada! Boa sorte.', 'orange')],
       });
 
-      // Se a mão inicial já vier sem cartas jogáveis, aciona o aviso + compra automática
       scheduleTurnFlowIfNeeded();
+    },
+
+    startOnlineHostMatch: async ({
+      roomCode,
+      roomPlayers,
+      rules,
+      tableTheme,
+      fillWithBots,
+      botDifficulty,
+    }) => {
+      clearAllTimers();
+      clearOnlineListeners();
+      await clearRoomActions(roomCode);
+
+      const deck = createDeck(rules.enableKunoCards);
+      const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
+      const myUid = getLocalPlayerUid();
+
+      const sortedHumans = [...roomPlayers].sort((a, b) => a.seatIndex - b.seatIndex);
+      const occupiedSeats = new Set<number>(sortedHumans.map((p) => p.seatIndex));
+
+      const players: Player[] = sortedHumans.map((rp, idx) => {
+        const hand = deck.splice(0, 7);
+        const avatar =
+          AVATAR_PRESETS.find((a) => a.id === rp.avatarId) ??
+          AVATAR_PRESETS[idx % AVATAR_PRESETS.length];
+        return {
+          id: rp.uid,
+          name: rp.name,
+          seatIndex: rp.seatIndex,
+          isBot: false,
+          avatar,
+          hand: autoSort ? sortHand(hand) : hand,
+          hasCalledKuno: false,
+          animationState: 'idle',
+          knownMissingColors: [],
+        };
+      });
+
+      // Preenche vagas livres com bots se solicitado (ou se houver só 1 humano)
+      const shouldFill = fillWithBots || players.length < 2;
+      const botNames = ['Vortex', 'Blaze', 'Jade'];
+      let botCounter = 0;
+
+      if (shouldFill) {
+        const targetSeats: (0 | 1 | 2 | 3)[] =
+          !fillWithBots && players.length === 1 ? [0, 2] : [0, 1, 2, 3];
+
+        for (const seat of targetSeats) {
+          if (occupiedSeats.has(seat)) continue;
+          const hand = deck.splice(0, 7);
+          players.push({
+            id: `bot_${seat}`,
+            name: botNames[botCounter % botNames.length],
+            seatIndex: seat,
+            isBot: true,
+            difficulty: botDifficulty,
+            avatar: AVATAR_PRESETS[(players.length) % AVATAR_PRESETS.length],
+            hand,
+            hasCalledKuno: false,
+            animationState: 'idle',
+            knownMissingColors: [],
+          });
+          occupiedSeats.add(seat);
+          botCounter++;
+        }
+      }
+
+      // Garante ordem horária consistente dos turnos pelos assentos
+      players.sort((a, b) => a.seatIndex - b.seatIndex);
+
+      let firstCardIndex = deck.findIndex(
+        (c) => c.color !== 'wild' && isNumberCard(c.value) && c.value !== '9'
+      );
+      if (firstCardIndex === -1) firstCardIndex = 0;
+      const [firstCard] = deck.splice(firstCardIndex, 1);
+      firstCard.discardRotation = 0;
+
+      const startColor: CardColor =
+        firstCard.color === 'wild' ? CARD_COLORS[0] : firstCard.color;
+
+      set({
+        ...INITIAL_STATE,
+        phase: 'playing',
+        localPlayerId: myUid,
+        onlineRoomCode: roomCode,
+        isOnlineHost: true,
+        syncVersion: 0,
+        players,
+        currentTurnIndex: 0,
+        drawPile: deck,
+        discardPile: [firstCard],
+        activeColor: startColor,
+        rules,
+        tableTheme,
+        localCardsPlayedCount: 0,
+        hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        recentlyDrawnByPlayerId: null,
+        turnNotice: null,
+        actionLog: [makeLog(`Sala ${roomCode} iniciada! Boa sorte.`, 'orange')],
+      });
+
+      // Ouve ações enviadas pelos convidados
+      unsubActions = subscribeToRoomActions(roomCode, handleRemoteActionOnHost);
+
+      // Publica o baralho oficial e estado inicial no Firebase
+      broadcastHostState('playing');
+      scheduleTurnFlowIfNeeded();
+    },
+
+    joinOnlineGuestMatch: (roomCode, initialState) => {
+      clearAllTimers();
+      clearOnlineListeners();
+
+      const myUid = getLocalPlayerUid();
+      set({
+        ...INITIAL_STATE,
+        phase: 'playing',
+        localPlayerId: myUid,
+        onlineRoomCode: roomCode,
+        isOnlineHost: false,
+        syncVersion: 0,
+        localCardsPlayedCount: 0,
+        hasDrawnThisTurn: false,
+        recentlyDrawnCardId: null,
+        recentlyDrawnByPlayerId: null,
+        turnNotice: null,
+      });
+
+      if (initialState) {
+        applyRemoteSyncedState(initialState);
+      }
+
+      unsubGameState = subscribeToRoomGameState(roomCode, applyRemoteSyncedState);
     },
 
     returnToMenu: () => {
       clearAllTimers();
+      clearOnlineListeners();
       set({
         ...INITIAL_STATE,
         phase: 'menu',
+        localPlayerId: 'player_0',
+        onlineRoomCode: null,
+        isOnlineHost: false,
+        syncVersion: 0,
         hasDrawnThisTurn: false,
         recentlyDrawnCardId: null,
+        recentlyDrawnByPlayerId: null,
         turnNotice: null,
       });
     },
@@ -679,7 +1459,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (state.phase !== 'playing') return;
 
       const currentPlayer = state.players[state.currentTurnIndex];
-      if (!currentPlayer || currentPlayer.isBot) return;
+      if (!currentPlayer || currentPlayer.id !== state.localPlayerId) return;
 
       const card = currentPlayer.hand.find((c) => c.id === cardId);
       const topDiscard = state.discardPile[state.discardPile.length - 1];
@@ -727,7 +1507,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     selectAllMatchingValue: () => {
       const state = get();
       const player = state.players[state.currentTurnIndex];
-      if (!player || player.isBot || state.selectedCardIds.length === 0) return;
+      if (!player || player.id !== state.localPlayerId || state.selectedCardIds.length === 0) {
+        return;
+      }
 
       const firstSelected = player.hand.find((c) => c.id === state.selectedCardIds[0]);
       if (!firstSelected) return;
@@ -749,7 +1531,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const player = state.players[state.currentTurnIndex];
       const topDiscard = state.discardPile[state.discardPile.length - 1];
-      if (!player || player.isBot || !topDiscard) return;
+      if (!player || player.id !== state.localPlayerId || !topDiscard) return;
 
       const selectedCards = state.selectedCardIds
         .map((id) => player.hand.find((c) => c.id === id))
@@ -829,7 +1611,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
-      resolvePlayedCards(player.id, cards, color);
+      dispatchLocalCards(player, cards, color);
     },
 
     confirmTargetPlayer: (targetPlayerId) => {
@@ -838,376 +1620,111 @@ export const useGameStore = create<GameStore>((set, get) => {
       const player = state.players[state.currentTurnIndex];
       if (!cards || cards.length === 0 || !player) return;
 
-      resolvePlayedCards(player.id, cards, state.activeColor, targetPlayerId);
+      dispatchLocalCards(player, cards, state.activeColor, targetPlayerId);
     },
 
     drawFromDeck: (playerId) => {
-      clearAutoTurnTimer();
       const state = get();
       if (state.phase !== 'playing' || state.hasDrawnThisTurn) return;
 
-      const playerIdx = state.players.findIndex((p) => p.id === playerId);
-      if (playerIdx !== state.currentTurnIndex) return;
-
-      const player = state.players[playerIdx];
-      const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
-
-      soundFX.play('card_draw');
-
-      let drawPile = [...state.drawPile];
-      let discardPile = [...state.discardPile];
-      const wasPenaltyDraw = state.pendingDrawCount > 0;
-      const cardsToDraw = wasPenaltyDraw ? state.pendingDrawCount : 1;
-      const drawn: Card[] = [];
-
-      const topDiscard = discardPile[discardPile.length - 1];
-      const maxDraws = wasPenaltyDraw
-        ? cardsToDraw
-        : state.rules.drawUntilPlayable
-        ? state.rules.maxDrawLimit
-        : 1;
-
-      for (let i = 0; i < maxDraws; i++) {
-        if (drawPile.length === 0) {
-          const reshuffled = reshuffleDiscardIntoDraw(discardPile);
-          drawPile = reshuffled.newDrawPile;
-          discardPile = reshuffled.newDiscardPile;
-        }
-        const popped = drawPile.pop();
-        if (!popped) break;
-        drawn.push(popped);
-
-        if (
-          !wasPenaltyDraw &&
-          state.rules.drawUntilPlayable &&
-          isCardPlayable(popped, topDiscard, state.activeColor, 0, state.rules)
-        ) {
-          break;
-        }
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        if (playerId !== state.localPlayerId) return;
+        soundFX.play('card_draw');
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'draw',
+          playerId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
       }
 
-      const newHand =
-        !player.isBot && autoSort ? sortHand([...player.hand, ...drawn]) : [...player.hand, ...drawn];
-
-      const missingColors = Array.from(
-        new Set([...(player.knownMissingColors ?? []), state.activeColor])
-      ).slice(-2);
-
-      // Verifica se a carta comprada (em compra normal ou estratégica) serve na mesa atual
-      const playableDrawnCard = !wasPenaltyDraw
-        ? drawn.find((c) => isCardPlayable(c, topDiscard, state.activeColor, 0, state.rules))
-        : undefined;
-
-      const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
-
-      const flyingAnim = drawn[0]
-        ? {
-            id: `draw_${Date.now()}`,
-            card: drawn[0],
-            fromSeat: 'deck' as const,
-            toSeat: player.seatIndex,
-            startedAt: Date.now(),
-            durationMs: 400,
-          }
-        : null;
-
-      set((s) => ({
-        phase: 'animating',
-        drawPile,
-        discardPile,
-        pendingDrawCount: 0,
-        selectedCardIds: [],
-        turnNotice: null,
-        recentlyDrawnCardId: null,
-        flyingCards: flyingAnim ? [...s.flyingCards, flyingAnim] : s.flyingCards,
-        players: s.players.map((p) =>
-          p.id === playerId
-            ? {
-                ...p,
-                hand: newHand,
-                hasCalledKuno: false,
-                animationState: 'drawing',
-                knownMissingColors: missingColors,
-              }
-            : p
-        ),
-        actionLog: [
-          makeLog(
-            `${player.name} comprou ${drawn.length} carta${drawn.length > 1 ? 's' : ''}.`,
-            wasPenaltyDraw ? 'red' : undefined
-          ),
-          ...s.actionLog,
-        ].slice(0, 12),
-      }));
-
-      setTimeout(() => {
-        // Caso 1: Carta comprada SERVE -> mantém o turno com destaque na carta e opção de passar a vez
-        if (playableDrawnCard) {
-          set((s) => ({
-            phase: 'playing',
-            hasDrawnThisTurn: true,
-            recentlyDrawnCardId: !player.isBot ? playableDrawnCard.id : null,
-            turnNotice: !player.isBot
-              ? {
-                  message: `Você comprou ${getCardLabel(playableDrawnCard.value)}! Jogue a carta destacada ou passe a vez.`,
-                  variant: 'playable_drawn',
-                }
-              : null,
-            flyingCards: flyingAnim
-              ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
-              : s.flyingCards,
-            players: s.players.map((p) =>
-              p.id === playerId ? { ...p, animationState: 'idle' } : p
-            ),
-            actionLog: !player.isBot
-              ? [makeLog('Carta jogável comprada! Jogue ou passe a vez.', 'orange'), ...s.actionLog].slice(0, 12)
-              : s.actionLog,
-          }));
-
-          if (player.isBot) {
-            botTimeoutId = setTimeout(() => {
-              const bestColor =
-                playableDrawnCard.color === 'wild'
-                  ? CARD_COLORS[Math.floor(Math.random() * CARD_COLORS.length)]
-                  : undefined;
-              const opponents = get().players.filter((p) => p.id !== player.id);
-              const targetId =
-                playableDrawnCard.value === 'wild_sniper' ||
-                (get().rules.sevenZero && playableDrawnCard.value === '7')
-                  ? opponents[0]?.id
-                  : undefined;
-              get().playCard(player.id, playableDrawnCard.id, bestColor, targetId);
-            }, 650);
-          }
-          return;
-        }
-
-        // Caso 2: Jogador humano comprou carta que NÃO serve (compra normal/estratégica) -> avisa e passa em ~1000ms
-        if (!player.isBot && !wasPenaltyDraw) {
-          set((s) => ({
-            phase: 'animating',
-            hasDrawnThisTurn: true,
-            recentlyDrawnCardId: null,
-            turnNotice: {
-              message: 'Carta não jogável — passando a vez...',
-              variant: 'auto_pass',
-            },
-            flyingCards: flyingAnim
-              ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
-              : s.flyingCards,
-            players: s.players.map((p) =>
-              p.id === playerId ? { ...p, animationState: 'idle' } : p
-            ),
-          }));
-
-          autoTurnTimeoutId = setTimeout(() => {
-            set((s) => ({
-              phase: s.phase === 'round_over' ? 'round_over' : 'playing',
-              currentTurnIndex: nextTurnIdx,
-              hasDrawnThisTurn: false,
-              turnNotice: null,
-            }));
-            scheduleTurnFlowIfNeeded();
-          }, 1000);
-          return;
-        }
-
-        // Caso 3: Bot ou punição (+2/+4) -> passa o turno imediatamente após a animação
-        set((s) => ({
-          phase: 'playing',
-          currentTurnIndex: nextTurnIdx,
-          hasDrawnThisTurn: false,
-          recentlyDrawnCardId: null,
-          turnNotice: null,
-          flyingCards: flyingAnim
-            ? s.flyingCards.filter((f) => f.id !== flyingAnim.id)
-            : s.flyingCards,
-          players: s.players.map((p) =>
-            p.id === playerId ? { ...p, animationState: 'idle' } : p
-          ),
-        }));
-        scheduleTurnFlowIfNeeded();
-      }, 560);
+      executeAuthoritativeDraw(playerId);
     },
 
     passTurn: (playerId) => {
-      clearAutoTurnTimer();
       const state = get();
       if (state.phase !== 'playing' || !state.hasDrawnThisTurn) return;
-      const playerIdx = state.players.findIndex((p) => p.id === playerId);
-      if (playerIdx !== state.currentTurnIndex) return;
 
-      const nextTurnIdx = getNextPlayerIndex(playerIdx, state.direction, state.players.length, 1);
-      set((s) => ({
-        currentTurnIndex: nextTurnIdx,
-        hasDrawnThisTurn: false,
-        recentlyDrawnCardId: null,
-        turnNotice: null,
-        selectedCardIds: [],
-        actionLog: [makeLog(`${s.players[playerIdx].name} passou a vez.`), ...s.actionLog].slice(0, 12),
-      }));
-      scheduleTurnFlowIfNeeded();
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        if (playerId !== state.localPlayerId) return;
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'pass',
+          playerId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+
+      executeAuthoritativePass(playerId);
     },
 
     pressNineButton: (playerId) => {
       const state = get();
-      const challenge = state.nineChallenge;
-      if (state.phase !== 'nine_challenge' || !challenge || challenge.loserId) return;
-      if (challenge.pressedPlayerIds.includes(playerId)) return;
-
-      const pressedPlayer = state.players.find((p) => p.id === playerId);
-      if (pressedPlayer && !pressedPlayer.isBot) {
-        soundFX.play('click');
-      }
-
-      const newPressed = [...challenge.pressedPlayerIds, playerId];
-      const remaining = state.players.filter((p) => !newPressed.includes(p.id));
-
-      if (remaining.length <= 1) {
-        clearNineTimers();
-        const loser = remaining[0];
-        if (!loser) return;
-
-        const autoSort = useSettingsStore.getState().gameplay.autoSortHand;
-        let drawPile = [...state.drawPile];
-        let discardPile = [...state.discardPile];
-        const penaltyCards: Card[] = [];
-
-        for (let i = 0; i < challenge.nineCount; i++) {
-          if (drawPile.length === 0) {
-            const reshuffled = reshuffleDiscardIntoDraw(discardPile);
-            drawPile = reshuffled.newDrawPile;
-            discardPile = reshuffled.newDiscardPile;
-          }
-          const popped = drawPile.pop();
-          if (popped) penaltyCards.push(popped);
-        }
-
-        set((s) => ({
-          drawPile,
-          discardPile,
-          nineChallenge: {
-            ...challenge,
-            pressedPlayerIds: newPressed,
-            loserId: loser.id,
-          },
-          players: s.players.map((p) =>
-            p.id === loser.id
-              ? {
-                  ...p,
-                  hand:
-                    !p.isBot && autoSort
-                      ? sortHand([...p.hand, ...penaltyCards])
-                      : [...p.hand, ...penaltyCards],
-                  hasCalledKuno: false,
-                }
-              : p
-          ),
-          actionLog: [
-            makeLog(
-              `${loser.name} foi o último no 9 e comeu +${challenge.nineCount}!`,
-              'red'
-            ),
-            ...s.actionLog,
-          ].slice(0, 12),
-        }));
-
-        triggerAngryReaction(loser.id, 0.35, `Demorei! +${challenge.nineCount}`);
-
-        setTimeout(() => {
-          set((s) => ({
-            phase: s.phase === 'round_over' ? 'round_over' : 'playing',
-            nineChallenge: null,
-            currentTurnIndex: challenge.nextTurnIndexAfter,
-            players: s.players.map((p) =>
-              p.speechBubble === 'Bati!' ? { ...p, speechBubble: null } : p
-            ),
-          }));
-          scheduleTurnFlowIfNeeded();
-        }, 1350);
+      if (state.phase !== 'nine_challenge' || !state.nineChallenge || state.nineChallenge.loserId) {
         return;
       }
 
-      set((s) => ({
-        nineChallenge: {
-          ...challenge,
-          pressedPlayerIds: newPressed,
-        },
-        players: s.players.map((p) =>
-          p.id === playerId && p.isBot ? { ...p, speechBubble: 'Bati!' } : p
-        ),
-      }));
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        if (playerId !== state.localPlayerId) return;
+        soundFX.play('click');
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'press_nine',
+          playerId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+
+      executeAuthoritativeNinePress(playerId);
     },
 
     callKuno: (playerId) => {
-      soundFX.play('kuno');
-      set((s) => ({
-        players: s.players.map((p) =>
-          p.id === playerId
-            ? {
-                ...p,
-                hasCalledKuno: true,
-                speechBubble: pickRandomQuote(CELEBRATE_QUOTES),
-              }
-            : p
-        ),
-        actionLog: [
-          makeLog(
-            `${s.players.find((p) => p.id === playerId)?.name ?? 'Jogador'} gritou K-UNO!`,
-            'orange'
-          ),
-          ...s.actionLog,
-        ].slice(0, 12),
-      }));
+      const state = get();
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        if (playerId !== state.localPlayerId) return;
+        soundFX.play('kuno');
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'call_kuno',
+          playerId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
+      }
 
-      setTimeout(() => {
-        set((s) => ({
-          players: s.players.map((p) =>
-            p.id === playerId ? { ...p, speechBubble: null } : p
-          ),
-        }));
-      }, 1800);
+      executeAuthoritativeCallKuno(playerId);
     },
 
     catchUnprotectedKuno: (accuserId, targetId) => {
       const state = get();
-      const target = state.players.find((p) => p.id === targetId);
-      if (!target || target.hand.length !== 1 || target.hasCalledKuno) return;
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'catch_kuno',
+          playerId: accuserId,
+          targetId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
+      }
 
-      const drawPile = [...state.drawPile];
-      const penaltyCards = drawPile.splice(-2, 2);
-
-      set((s) => ({
-        drawPile,
-        players: s.players.map((p) =>
-          p.id === targetId ? { ...p, hand: [...p.hand, ...penaltyCards] } : p
-        ),
-        actionLog: [
-          makeLog(`${target.name} esqueceu o K-UNO e levou +2!`, 'orange'),
-          ...s.actionLog,
-        ].slice(0, 12),
-      }));
-      triggerAngryReaction(targetId, 0.3);
+      executeAuthoritativeCatchKuno(targetId);
     },
 
     triggerJumpIn: (playerId, cardId) => {
       const state = get();
       if (state.phase !== 'playing' || !state.rules.jumpIn) return;
-      const playerIdx = state.players.findIndex((p) => p.id === playerId);
-      if (playerIdx === -1 || playerIdx === state.currentTurnIndex) return;
 
-      const card = state.players[playerIdx].hand.find((c) => c.id === cardId);
-      const topDiscard = state.discardPile[state.discardPile.length - 1];
-      if (!card || !topDiscard || !canJumpIn(card, topDiscard, state.rules)) return;
+      if (isOnlineGuest() && state.onlineRoomCode) {
+        if (playerId !== state.localPlayerId) return;
+        sendPlayerAction(state.onlineRoomCode, {
+          type: 'jump_in',
+          playerId,
+          cardId,
+          createdAt: Date.now(),
+        }).catch(() => {});
+        return;
+      }
 
-      clearAllTimers();
-      set({
-        currentTurnIndex: playerIdx,
-        selectedCardIds: [],
-        turnNotice: null,
-        recentlyDrawnCardId: null,
-      });
-      resolvePlayedCards(playerId, [card]);
+      executeAuthoritativeJumpIn(playerId, cardId);
     },
 
     syncExternalState: (snapshot) => set((s) => ({ ...s, ...snapshot })),
