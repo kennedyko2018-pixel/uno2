@@ -28,6 +28,7 @@ export interface RoomPlayer {
   uid: string;
   name: string;
   avatarId: string;
+  photoUrl?: string | null;
   seatIndex: 0 | 1 | 2 | 3;
   isHost: boolean;
   joinedAt: number;
