@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -12,38 +12,75 @@ import { Card3D } from './Card3D';
 
 interface HandCardItemProps {
   card: Card;
-  index: number;
-  total: number;
+  indexInRow: number;
+  cardsInRow: number;
+  rowIndex: number;
+  rowCount: number;
+  maxCardsInAnyRow: number;
+  hovered: boolean;
+  hoveredIndexInSameRow: number | null;
   playable: boolean;
   selected: boolean;
   isRecentlyDrawn: boolean;
   isJumpInCandidate: boolean;
+  onHoverChange: (cardId: string | null) => void;
   onSelectOrPlay: (cardId: string) => void;
 }
 
+const CARD_Z_STEP = 0.032;
+
 function HandCardItem({
   card,
-  index,
-  total,
+  indexInRow,
+  cardsInRow,
+  rowIndex,
+  rowCount,
+  maxCardsInAnyRow,
+  hovered,
+  hoveredIndexInSameRow,
   playable,
   selected,
   isRecentlyDrawn,
   isJumpInCandidate,
+  onHoverChange,
   onSelectOrPlay,
 }: HandCardItemProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const [hovered, setHovered] = useState(false);
   const highlightPlayable = useSettingsStore((s) => s.gameplay.highlightPlayableCards);
   const playConfirmation = useSettingsStore((s) => s.gameplay.playConfirmation);
 
-  const mid = (total - 1) / 2;
-  const offset = index - mid;
-  const spread = Math.min(0.44, 3.3 / Math.max(total, 5));
+  const mid = (cardsInRow - 1) / 2;
+  const offset = indexInRow - mid;
+  const rowFromFront = rowCount - 1 - rowIndex;
 
-  const baseX = offset * spread;
-  const baseY = -Math.abs(offset) * 0.03 + (playable && highlightPlayable ? 0.08 : 0);
-  const baseZ = index * 0.016;
-  const baseRotZ = -offset * 0.06;
+  // Espaçamento generoso que não esmaga as cartas quando a mão enche
+  const maxSpan = rowCount === 1 ? 4.65 : 4.85;
+  const maxSpread = rowCount === 1 ? 0.56 : 0.5;
+  const spread = Math.min(maxSpread, maxSpan / Math.max(cardsInRow, 5));
+
+  // Afastamento lateral suave das cartas vizinhas quando alguma carta da fileira está em hover
+  let neighborPushX = 0;
+  if (hoveredIndexInSameRow !== null && hoveredIndexInSameRow !== indexInRow) {
+    const dist = indexInRow - hoveredIndexInSameRow;
+    const dir = dist > 0 ? 1 : -1;
+    neighborPushX = dir * 0.17 * Math.exp(-Math.abs(dist) * 0.55);
+  }
+
+  const rowBaseY = rowFromFront * 0.64 - (rowCount - 1) * 0.16;
+  const rowBaseZ = -rowFromFront * 0.36;
+
+  const baseX = offset * spread + neighborPushX;
+  const archDrop = Math.abs(offset) * (rowCount === 1 ? 0.022 : 0.015);
+  const playableLift = playable && highlightPlayable ? 0.08 : 0;
+  const baseY = rowBaseY - archDrop + playableLift;
+  const baseZ = rowBaseZ + indexInRow * CARD_Z_STEP;
+
+  const angleStep = rowCount === 1 ? 0.042 : 0.028;
+  const maxAngle = rowCount === 1 ? 0.2 : 0.14;
+  const baseRotZ = THREE.MathUtils.clamp(-offset * angleStep, -maxAngle, maxAngle);
+
+  // Camada frontal garantida na frente de TODAS as cartas de TODAS as fileiras
+  const frontLayerZ = maxCardsInAnyRow * CARD_Z_STEP + 0.24;
 
   useFrame(({ clock }, delta) => {
     const g = groupRef.current;
@@ -52,27 +89,34 @@ function HandCardItem({
     const step = Math.min(1, delta * 16);
     const lifted = selected || hovered || isRecentlyDrawn;
     const recentBob =
-      isRecentlyDrawn && !selected ? Math.sin(clock.getElapsedTime() * 5.2) * 0.025 : 0;
+      isRecentlyDrawn && !selected && !hovered
+        ? Math.sin(clock.getElapsedTime() * 5.2) * 0.025
+        : 0;
 
     const targetX = baseX;
-    const targetY = selected
-      ? baseY + 0.34
+    const targetY = hovered
+      ? baseY + (rowFromFront > 0 ? 0.22 : 0.34)
+      : selected
+      ? baseY + 0.3
       : isRecentlyDrawn
-      ? baseY + 0.28 + recentBob
-      : hovered
-      ? baseY + 0.26
+      ? baseY + 0.26 + recentBob
       : baseY;
-    const targetZ = selected
-      ? baseZ + 0.26
+
+    const targetZ = hovered
+      ? frontLayerZ + 0.12
+      : selected
+      ? frontLayerZ + 0.04 + indexInRow * 0.004
       : isRecentlyDrawn
-      ? baseZ + 0.22
-      : hovered
-      ? baseZ + 0.18
+      ? frontLayerZ
       : baseZ;
-    const targetRotX = lifted ? -0.13 : -0.28;
-    const targetRotZ =
-      selected || isRecentlyDrawn ? baseRotZ * 0.15 : hovered ? baseRotZ * 0.3 : baseRotZ;
-    const targetScale = selected ? 1.14 : isRecentlyDrawn ? 1.12 : hovered ? 1.1 : 1;
+
+    const targetRotX = lifted ? -0.1 : -0.24;
+    const targetRotZ = hovered
+      ? 0
+      : selected || isRecentlyDrawn
+      ? baseRotZ * 0.15
+      : baseRotZ;
+    const targetScale = hovered ? 1.17 : selected ? 1.13 : isRecentlyDrawn ? 1.12 : 1;
 
     g.position.x = THREE.MathUtils.lerp(g.position.x, targetX, step);
     g.position.y = THREE.MathUtils.lerp(g.position.y, targetY, step);
@@ -94,18 +138,18 @@ function HandCardItem({
   };
 
   return (
-    <group ref={groupRef} position={[baseX, baseY, baseZ]} rotation={[-0.28, 0, baseRotZ]}>
+    <group ref={groupRef} position={[baseX, baseY, baseZ]} rotation={[-0.24, 0, baseRotZ]}>
       <Card3D
         card={card}
         highlighted={
           selected || isRecentlyDrawn || (highlightPlayable && (playable || isJumpInCandidate))
         }
         onPointerOver={() => {
-          setHovered(true);
+          onHoverChange(card.id);
           document.body.style.cursor = canInteract ? 'pointer' : 'default';
         }}
         onPointerOut={() => {
-          setHovered(false);
+          onHoverChange(null);
           document.body.style.cursor = 'default';
         }}
         onClick={playConfirmation === 'single_click' ? handleTrigger : undefined}
@@ -113,7 +157,7 @@ function HandCardItem({
       />
 
       {isRecentlyDrawn && !selected && (
-        <Html position={[0, 0.62, 0.04]} center>
+        <Html position={[0, 0.64, 0.05]} center>
           <div className="px-2.5 py-0.5 rounded-full bg-kpixel-orange text-black font-display font-black text-[10px] tracking-wide shadow-kpixel-glow whitespace-nowrap pointer-events-none select-none animate-bounce">
             NOVA • JOGAR
           </div>
@@ -137,7 +181,32 @@ export function PlayerHand3D() {
   const handleLocalCardClick = useGameStore((s) => s.handleLocalCardClick);
   const triggerJumpIn = useGameStore((s) => s.triggerJumpIn);
 
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+
   const localPlayer = players.find((p) => p.id === localPlayerId);
+  const hand = localPlayer?.hand ?? [];
+
+  // Divide em 1, 2 ou 3 fileiras conforme o tamanho da mão
+  const rows = useMemo(() => {
+    const total = hand.length;
+    if (total === 0) return [] as Card[][];
+    const rowCount = total > 20 ? 3 : total > 10 ? 2 : 1;
+    if (rowCount === 1) return [hand];
+
+    const result: Card[][] = [];
+    let cursor = 0;
+    for (let r = 0; r < rowCount; r++) {
+      const remainingCards = total - cursor;
+      const remainingRows = rowCount - r;
+      // Fileira da frente (última) recebe o resto maior para estabilidade visual
+      const count =
+        r === rowCount - 1 ? remainingCards : Math.floor(remainingCards / remainingRows);
+      result.push(hand.slice(cursor, cursor + count));
+      cursor += count;
+    }
+    return result;
+  }, [hand]);
+
   if (!localPlayer || phase === 'menu') return null;
 
   const isMyTurn = phase === 'playing' && players[currentTurnIndex]?.id === localPlayer.id;
@@ -147,6 +216,8 @@ export function PlayerHand3D() {
       ? localPlayer.hand.find((c) => c.id === selectedCardIds[0])
       : undefined;
 
+  const maxCardsInAnyRow = rows.reduce((max, row) => Math.max(max, row.length), 1);
+
   const handleCardAction = (cardId: string) => {
     if (isMyTurn) {
       handleLocalCardClick(cardId);
@@ -155,45 +226,71 @@ export function PlayerHand3D() {
     }
   };
 
+  const handleHoverChange = (cardId: string | null) => {
+    setHoveredCardId((prev) => {
+      if (cardId !== null) return cardId;
+      return prev;
+    });
+    if (cardId === null) {
+      setHoveredCardId(null);
+    }
+  };
+
+  const handScale = rows.length >= 3 ? 0.54 : rows.length === 2 ? 0.58 : 0.62;
+
   return (
-    <group position={[0, 1.44, 2.86]} scale={0.62}>
-      {localPlayer.hand.map((card, index) => {
-        const isSelected = selectedCardIds.includes(card.id);
-        const isRecentlyDrawn = isMyTurn && card.id === recentlyDrawnCardId;
-        const matchesSelectionValue = Boolean(firstSelected && firstSelected.value === card.value);
+    <group position={[0, 1.44, 2.86]} scale={handScale}>
+      {rows.map((rowCards, rowIndex) => {
+        const hoveredIdxInThisRow = hoveredCardId
+          ? rowCards.findIndex((c) => c.id === hoveredCardId)
+          : -1;
 
-        const playable =
-          isMyTurn &&
-          !!topDiscard &&
-          (matchesSelectionValue ||
-            canPlayCardWithCombo(
-              card,
-              localPlayer.hand,
-              topDiscard,
-              activeColor,
-              pendingDrawCount,
-              rules
-            ));
+        return rowCards.map((card, indexInRow) => {
+          const isSelected = selectedCardIds.includes(card.id);
+          const isRecentlyDrawn = isMyTurn && card.id === recentlyDrawnCardId;
+          const matchesSelectionValue = Boolean(
+            firstSelected && firstSelected.value === card.value
+          );
 
-        const jumpInOk =
-          !isMyTurn &&
-          phase === 'playing' &&
-          !!topDiscard &&
-          canJumpIn(card, topDiscard, rules);
+          const playable =
+            isMyTurn &&
+            !!topDiscard &&
+            (matchesSelectionValue ||
+              canPlayCardWithCombo(
+                card,
+                localPlayer.hand,
+                topDiscard,
+                activeColor,
+                pendingDrawCount,
+                rules
+              ));
 
-        return (
-          <HandCardItem
-            key={card.id}
-            card={card}
-            index={index}
-            total={localPlayer.hand.length}
-            playable={playable}
-            selected={isSelected}
-            isRecentlyDrawn={isRecentlyDrawn}
-            isJumpInCandidate={jumpInOk}
-            onSelectOrPlay={handleCardAction}
-          />
-        );
+          const jumpInOk =
+            !isMyTurn &&
+            phase === 'playing' &&
+            !!topDiscard &&
+            canJumpIn(card, topDiscard, rules);
+
+          return (
+            <HandCardItem
+              key={card.id}
+              card={card}
+              indexInRow={indexInRow}
+              cardsInRow={rowCards.length}
+              rowIndex={rowIndex}
+              rowCount={rows.length}
+              maxCardsInAnyRow={maxCardsInAnyRow}
+              hovered={hoveredCardId === card.id}
+              hoveredIndexInSameRow={hoveredIdxInThisRow >= 0 ? hoveredIdxInThisRow : null}
+              playable={playable}
+              selected={isSelected}
+              isRecentlyDrawn={isRecentlyDrawn}
+              isJumpInCandidate={jumpInOk}
+              onHoverChange={handleHoverChange}
+              onSelectOrPlay={handleCardAction}
+            />
+          );
+        });
       })}
     </group>
   );
