@@ -7,6 +7,8 @@ import { HomeScreen } from '@/components/screens/HomeScreen';
 import { SettingsModal } from '@/components/screens/SettingsModal';
 import { MatchSetupModal } from '@/components/screens/MatchSetupModal';
 import { OnlineLobbyModal } from '@/components/screens/OnlineLobbyModal';
+import { GroupModal } from '@/components/screens/GroupModal';
+import { ProfileModal } from '@/components/screens/ProfileModal';
 import { InGameHUD } from '@/components/hud/InGameHUD';
 
 // Importação dinâmica do Canvas 3D para evitar SSR no Three.js
@@ -20,13 +22,25 @@ export default function HomePage() {
   const [showSoloSetup, setShowSoloSetup] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+
   const [showOnlineLobby, setShowOnlineLobby] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
+
+  const [showGroups, setShowGroups] = useState(false);
+  const [groupInviteCode, setGroupInviteCode] = useState('');
+  const [groupInitialTab, setGroupInitialTab] = useState<'lobby' | 'ranking'>('lobby');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
-    if (roomParam) {
+    const groupParam = params.get('group');
+
+    if (groupParam) {
+      setGroupInviteCode(groupParam.toUpperCase());
+      setGroupInitialTab('lobby');
+      setShowGroups(true);
+    } else if (roomParam) {
       setInviteCode(roomParam.toUpperCase());
       setShowOnlineLobby(true);
     }
@@ -42,17 +56,31 @@ export default function HomePage() {
         <HomeScreen
           onOpenSolo={() => setShowSoloSetup(true)}
           onOpenOnline={() => setShowOnlineLobby(true)}
+          onOpenGroups={() => {
+            setGroupInviteCode('');
+            setGroupInitialTab('lobby');
+            setShowGroups(true);
+          }}
+          onOpenProfile={() => setShowProfile(true)}
           onOpenRules={() => setShowRules(true)}
           onOpenSettings={() => setShowSettings(true)}
         />
       )}
 
       {/* HUD durante a partida */}
-      <InGameHUD onOpenSettings={() => setShowSettings(true)} />
+      <InGameHUD
+        onOpenSettings={() => setShowSettings(true)}
+        onOpenGroupRanking={(code) => {
+          setGroupInviteCode(code);
+          setGroupInitialTab('ranking');
+          setShowGroups(true);
+        }}
+      />
 
       {/* Modais */}
       {showSoloSetup && <MatchSetupModal onClose={() => setShowSoloSetup(false)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+      {showProfile && <ProfileModal onClose={() => setShowProfile(false)} />}
 
       {showRules && (
         <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -62,16 +90,20 @@ export default function HomePage() {
             </h2>
             <ul className="space-y-2.5 text-sm text-zinc-300">
               <li>
-                <strong className="text-white">⌖ +4 Sniper:</strong> Escolhe qualquer jogador da mesa para comprar 4 cartas.
+                <strong className="text-white">⌖ +4 Sniper:</strong> Escolhe qualquer jogador da mesa
+                para comprar 4 cartas.
               </li>
               <li>
-                <strong className="text-white">⛨ K-Shield:</strong> Defende contra +2/+4 acumulados e reflete o golpe invertendo o sentido.
+                <strong className="text-white">⛨ K-Shield:</strong> Defende contra +2/+4 acumulados
+                e reflete o golpe invertendo o sentido.
               </li>
               <li>
-                <strong className="text-white">❖ Descarte em Massa:</strong> Descarta todas as cartas da mesma cor da sua mão de uma só vez.
+                <strong className="text-white">❖ Descarte em Massa:</strong> Descarta todas as cartas
+                da mesma cor da sua mão de uma só vez.
               </li>
               <li>
-                <strong className="text-white">Empilhamento & 7-0:</strong> Configuráveis livremente na tela de partida.
+                <strong className="text-white">Empilhamento, 7-0 & Regra do 9:</strong> Configuráveis
+                livremente tanto no Solo quanto nas salas Online e Grupos.
               </li>
             </ul>
             <button
@@ -90,6 +122,18 @@ export default function HomePage() {
           onClose={() => {
             setShowOnlineLobby(false);
             setInviteCode('');
+          }}
+        />
+      )}
+
+      {showGroups && (
+        <GroupModal
+          initialCode={groupInviteCode}
+          initialTab={groupInitialTab}
+          onClose={() => {
+            setShowGroups(false);
+            setGroupInviteCode('');
+            setGroupInitialTab('lobby');
           }}
         />
       )}
