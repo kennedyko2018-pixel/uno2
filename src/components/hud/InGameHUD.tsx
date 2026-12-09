@@ -19,19 +19,33 @@ import {
 import { useGameStore } from '@/store/useGameStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { getCardLabel, isCardPlayable } from '@/engine/rules';
-import { Card, CardColor } from '@/types/game';
+import { Card, CardColor, CardValue } from '@/types/game';
 import { soundFX } from '@/lib/audio';
 
 interface InGameHUDProps {
   onOpenSettings: () => void;
 }
 
-const COLOR_BADGE: Record<CardColor, { label: string; bg: string }> = {
-  red: { label: 'Vermelho', bg: 'bg-rose-600' },
-  blue: { label: 'Azul', bg: 'bg-blue-600' },
-  green: { label: 'Verde', bg: 'bg-emerald-600' },
-  yellow: { label: 'Amarelo', bg: 'bg-amber-500' },
+const COLOR_BADGE: Record<CardColor, { label: string; bg: string; ring: string }> = {
+  red: { label: 'Vermelho', bg: 'bg-rose-600', ring: 'border-rose-400' },
+  blue: { label: 'Azul', bg: 'bg-blue-600', ring: 'border-blue-400' },
+  green: { label: 'Verde', bg: 'bg-emerald-600', ring: 'border-emerald-400' },
+  yellow: { label: 'Amarelo', bg: 'bg-amber-500', ring: 'border-amber-300' },
 };
+
+function getMiniCardSymbol(value: CardValue): string {
+  switch (value) {
+    case 'skip': return '⊘';
+    case 'reverse': return '⇄';
+    case 'draw2': return '+2';
+    case 'wild': return '✦';
+    case 'wild4': return '+4';
+    case 'wild_sniper': return '⌖4';
+    case 'k_shield': return '⛨';
+    case 'mass_discard': return '❖';
+    default: return value;
+  }
+}
 
 export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
   const {
@@ -117,27 +131,64 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
     ? players.find((p) => p.id === nineChallenge.loserId)
     : null;
 
+  const activeBadge = COLOR_BADGE[activeColor];
+  const topCardBg =
+    topDiscard?.color === 'wild'
+      ? 'bg-zinc-900 border-kpixel-orange'
+      : topDiscard
+      ? `${COLOR_BADGE[topDiscard.color].bg} border-white`
+      : `${activeBadge.bg} border-white`;
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-6">
       {/* Barra Superior */}
       <div className="flex items-start justify-between gap-4">
-        <div className="kpixel-panel px-4 py-2.5 flex items-center gap-3 pointer-events-auto">
-          <div className={`w-4 h-4 rounded-full ${COLOR_BADGE[activeColor].bg} shadow-md`} />
+        <div
+          className={`kpixel-panel px-3.5 py-2.5 flex items-center gap-3.5 pointer-events-auto border-2 ${activeBadge.ring}`}
+        >
+          {/* Mini-representação visual da carta do topo da mesa */}
+          {topDiscard && (
+            <div
+              className={`w-10 h-14 rounded-lg border-2 ${topCardBg} flex flex-col items-center justify-center shadow-lg shrink-0 relative overflow-hidden`}
+              title={`Topo da mesa: ${getCardLabel(topDiscard.value)}`}
+            >
+              <div className="w-7 h-9 rounded-full bg-white/95 -rotate-12 flex items-center justify-center shadow-inner">
+                <span
+                  className={`font-display font-black leading-none ${
+                    getMiniCardSymbol(topDiscard.value).length > 1 ? 'text-xs' : 'text-base'
+                  } text-zinc-950 rotate-12`}
+                >
+                  {getMiniCardSymbol(topDiscard.value)}
+                </span>
+              </div>
+              {topDiscard.color === 'wild' && (
+                <span className={`absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full ${activeBadge.bg} border border-white`} />
+              )}
+            </div>
+          )}
+
           <div>
             <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-display">
               {isMyTurn ? 'SUA VEZ' : `VEZ DE ${currentPlayer?.name ?? ''}`}
             </div>
-            <div className="font-display font-bold text-sm">
-              Cor Ativa: {COLOR_BADGE[activeColor].label}
+            <div className="font-display font-bold text-sm flex items-center gap-2">
+              <span className={`w-3 h-3 rounded-full ${activeBadge.bg} shadow-md`} />
+              <span>Cor Ativa: {activeBadge.label}</span>
             </div>
+            {topDiscard && (
+              <div className="text-[11px] text-zinc-400 font-medium">
+                Na mesa: <span className="text-zinc-200 font-semibold">{getCardLabel(topDiscard.value)}</span>
+              </div>
+            )}
           </div>
+
           {pendingDrawCount > 0 && (
-            <div className="ml-2 px-2.5 py-1 rounded-xl bg-rose-600 text-white font-display font-bold text-xs animate-pulse">
+            <div className="ml-1 px-2.5 py-1 rounded-xl bg-rose-600 text-white font-display font-bold text-xs animate-pulse">
               ACUMULADO +{pendingDrawCount}
             </div>
           )}
           {isMyTurn && hasDrawnThisTurn && (
-            <div className="ml-2 px-2.5 py-1 rounded-xl bg-kpixel-orange text-black font-display font-bold text-xs">
+            <div className="ml-1 px-2.5 py-1 rounded-xl bg-kpixel-orange text-black font-display font-bold text-xs">
               CARTA JOGÁVEL!
             </div>
           )}
@@ -172,14 +223,16 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       </div>
 
-      {/* BARRA DE SELEÇÃO MÚLTIPLA (Topo Central — não tampa cartas nem mesa) */}
+      {/* BARRA DE SELEÇÃO MÚLTIPLA */}
       {isMyTurn && selectedCards.length > 0 && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[92vw]">
           <div className="kpixel-panel border-kpixel-orange/70 px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-kpixel-glow">
-            {/* Cartas selecionadas na ordem em que serão jogadas */}
             <div className="flex items-center gap-1.5">
               {selectedCards.map((c, idx) => {
-                const bg = c.color === 'wild' ? 'bg-zinc-800 border border-kpixel-orange' : COLOR_BADGE[c.color].bg;
+                const bg =
+                  c.color === 'wild'
+                    ? 'bg-zinc-800 border border-kpixel-orange'
+                    : COLOR_BADGE[c.color].bg;
                 return (
                   <div
                     key={c.id}
@@ -195,7 +248,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               })}
             </div>
 
-            {/* Botão rápido para selecionar todas as repetidas */}
             {selectedCards.length < totalSameValueInHand && (
               <button
                 onClick={selectAllMatchingValue}
@@ -206,7 +258,6 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               </button>
             )}
 
-            {/* Botão JOGAR */}
             <button
               disabled={!isSelectionPlayable}
               onClick={playSelectedCards}
@@ -215,7 +266,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
               <Send className="w-3.5 h-3.5" />
               {isSelectionPlayable
                 ? `JOGAR ${selectedCards.length}x (${lastColorLabel})`
-                : `SELECIONE TAMBÉM A COR ${COLOR_BADGE[activeColor].label.toUpperCase()}`}
+                : `SELECIONE TAMBÉM A COR ${activeBadge.label.toUpperCase()}`}
             </button>
 
             <button
@@ -229,7 +280,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       )}
 
-      {/* DESAFIO DO 9: Botão em posição aleatória a cada vez */}
+      {/* DESAFIO DO 9 */}
       {phase === 'nine_challenge' && nineChallenge && localPlayer && (
         <div
           style={{
@@ -264,7 +315,7 @@ export function InGameHUD({ onOpenSettings }: InGameHUDProps) {
         </div>
       )}
 
-      {/* Log Visual (Esquerda) & Ações do Turno / Botão K-UNO (Direita) */}
+      {/* Log Visual & Ações do Turno */}
       <div className="flex items-end justify-between">
         <div className="hidden md:flex flex-col gap-1.5 max-w-xs">
           {actionLog.slice(0, 4).map((entry, idx) => (
