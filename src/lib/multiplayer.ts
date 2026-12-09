@@ -275,11 +275,12 @@ export async function joinOnlineRoom(
 
 export async function leaveOnlineRoom(code: string, uid: string, isHost: boolean): Promise<void> {
   if (!database || !code) return;
+  const db = database;
   try {
     if (isHost) {
-      await remove(ref(database, `rooms/${code}`));
+      await remove(ref(db, `rooms/${code}`));
     } else {
-      await remove(ref(database, `rooms/${code}/players/${uid}`));
+      await remove(ref(db, `rooms/${code}/players/${uid}`));
     }
   } catch {
     // Ignora falhas de rede ao sair
@@ -291,7 +292,8 @@ export function subscribeToRoom(
   onRoomChange: (room: OnlineRoomData | null) => void
 ): () => void {
   if (!database) return () => {};
-  const roomRef = ref(database, `rooms/${code}`);
+  const db = database;
+  const roomRef = ref(db, `rooms/${code}`);
   const handler = (snap: DataSnapshot) => {
     if (!snap.exists()) {
       onRoomChange(null);
@@ -313,18 +315,20 @@ export async function publishRoomGameState(
   roomStatus?: 'waiting' | 'playing' | 'finished'
 ): Promise<void> {
   if (!database || !code) return;
+  const db = database;
   const payload: Record<string, unknown> = {
     gameState: stripUndefined(state),
   };
   if (roomStatus) {
     payload.status = roomStatus;
   }
-  await update(ref(database, `rooms/${code}`), payload);
+  await update(ref(db, `rooms/${code}`), payload);
 }
 
 export async function clearRoomActions(code: string): Promise<void> {
   if (!database || !code) return;
-  await remove(ref(database, `rooms/${code}/actions`));
+  const db = database;
+  await remove(ref(db, `rooms/${code}/actions`));
 }
 
 export async function sendPlayerAction(
@@ -332,7 +336,8 @@ export async function sendPlayerAction(
   action: MultiplayerAction
 ): Promise<void> {
   if (!database || !code) return;
-  const actionsRef = ref(database, `rooms/${code}/actions`);
+  const db = database;
+  const actionsRef = ref(db, `rooms/${code}/actions`);
   await push(actionsRef, stripUndefined(action));
 }
 
@@ -341,7 +346,8 @@ export function subscribeToRoomGameState(
   onState: (state: SyncedGameState) => void
 ): () => void {
   if (!database) return () => {};
-  const gsRef = ref(database, `rooms/${code}/gameState`);
+  const db = database;
+  const gsRef = ref(db, `rooms/${code}/gameState`);
   const handler = (snap: DataSnapshot) => {
     if (!snap.exists()) return;
     const raw = snap.val() as Partial<SyncedGameState>;
@@ -357,13 +363,14 @@ export function subscribeToRoomActions(
   onAction: (action: MultiplayerAction) => void
 ): () => void {
   if (!database) return () => {};
-  const actionsRef = ref(database, `rooms/${code}/actions`);
+  const db = database;
+  const actionsRef = ref(db, `rooms/${code}/actions`);
   const handler = (snap: DataSnapshot) => {
     const key = snap.key;
     const action = snap.val() as MultiplayerAction | null;
     if (!key || !action) return;
     // Remove da fila imediatamente para evitar reprocessamento
-    remove(ref(database, `rooms/${code}/actions/${key}`)).catch(() => {});
+    remove(ref(db, `rooms/${code}/actions/${key}`)).catch(() => {});
     onAction(action);
   };
   onChildAdded(actionsRef, handler);
