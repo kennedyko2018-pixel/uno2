@@ -30,16 +30,19 @@ import { useGameStore } from '@/store/useGameStore';
 import { soundFX } from '@/lib/audio';
 
 interface OnlineLobbyModalProps {
+  initialCode?: string;
   onClose: () => void;
 }
 
-export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
+export function OnlineLobbyModal({ initialCode = '', onClose }: OnlineLobbyModalProps) {
   const profile = useProfileStore();
   const startOnlineHostMatch = useGameStore((s) => s.startOnlineHostMatch);
   const joinOnlineGuestMatch = useGameStore((s) => s.joinOnlineGuestMatch);
 
-  const [tab, setTab] = useState<'create' | 'join'>('create');
-  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const normalizedInitialCode = initialCode.trim().toUpperCase();
+
+  const [tab, setTab] = useState<'create' | 'join'>(normalizedInitialCode ? 'join' : 'create');
+  const [joinCodeInput, setJoinCodeInput] = useState(normalizedInitialCode);
   const [rules, setRules] = useState<GameRules>(RULE_PRESETS.kuno);
   const [tableTheme, setTableTheme] = useState<TableTheme>('kpixel_studio');
   const [fillWithBots, setFillWithBots] = useState(true);
@@ -55,7 +58,12 @@ export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
   const hasEnteredMatchRef = useRef(false);
   const firebaseReady = isFirebaseConfigured();
 
-  // Ouve mudanças na sala em tempo real (lista de jogadores + início da partida pelo Host)
+  useEffect(() => {
+    if (!normalizedInitialCode) return;
+    setTab('join');
+    setJoinCodeInput((prev) => prev || normalizedInitialCode);
+  }, [normalizedInitialCode]);
+
   useEffect(() => {
     if (!roomCode) return;
 
@@ -72,7 +80,6 @@ export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
 
       setRoomData(data);
 
-      // Convidado entra automaticamente quando o Host publicar o gameState oficial
       if (!isHost && data.status === 'playing' && data.gameState && !hasEnteredMatchRef.current) {
         hasEnteredMatchRef.current = true;
         soundFX.play('special');
@@ -202,7 +209,6 @@ export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
             </div>
           )}
 
-          {/* SALA ATIVA (AGUARDANDO JOGADORES) */}
           {roomCode ? (
             <div className="space-y-5">
               <div className="p-4 rounded-2xl bg-kpixel-bg border border-kpixel-orange/40 flex items-center justify-between gap-4">
@@ -311,7 +317,6 @@ export function OnlineLobbyModal({ onClose }: OnlineLobbyModalProps) {
               )}
             </div>
           ) : (
-            /* TELA INICIAL: CRIAR OU ENTRAR POR CÓDIGO */
             <div className="space-y-5">
               <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-kpixel-bg border border-kpixel-border">
                 <button
