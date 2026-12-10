@@ -114,6 +114,19 @@ const RULE_TOGGLES: {
   },
 ];
 
+function summarizeRules(r: GameRules): string[] {
+  const tags: string[] = [];
+  if (r.enableKunoCards) tags.push('Cartas K-UNO');
+  if (r.enableSameNumberCombo) tags.push('Combos');
+  if (r.enableNineRule) tags.push('Regra do 9');
+  if (r.stacking) tags.push('Empilhar +2/+4');
+  if (r.sevenZero) tags.push('7-0');
+  if (r.drawUntilPlayable) tags.push(`Comprar até ${r.maxDrawLimit}`);
+  if (r.jumpIn) tags.push('Corte (Jump-In)');
+  if (r.manualKunoCall) tags.push('Gritar K-UNO');
+  return tags;
+}
+
 function getSeatOrder(humanCount: number, fillWithBots: boolean): (0 | 1 | 2 | 3)[] {
   if (!fillWithBots) {
     if (humanCount === 2) return [0, 2];
@@ -151,6 +164,7 @@ export function GroupModal({
   const [newGroupName, setNewGroupName] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState(normalizedInitialCode);
   const [createRules, setCreateRules] = useState<GameRules>(RULE_PRESETS.kuno);
+  const [showCreateCustomRules, setShowCreateCustomRules] = useState(false);
   const [createTheme, setCreateTheme] = useState<TableTheme>('kpixel_studio');
   const [createFillBots, setCreateFillBots] = useState(false);
   const [createBotDiff, setCreateBotDiff] = useState<BotDifficulty>('strategic');
@@ -254,16 +268,12 @@ export function GroupModal({
   const myMember = groupData?.members?.[myUid] ?? null;
   const isMeReady = Boolean(myMember?.ready);
 
-  // Coordenação automática SEM HOST FIXO:
-  // - 2+ prontos -> o primeiro pronto dispara contagem 3, 2, 1
-  // - Se cair abaixo de 2 prontos durante a contagem -> cancela
-  // - Quando a partida mudar para 'playing' -> convidados entram automaticamente
+  // Coordenação automática SEM HOST FIXO
   useEffect(() => {
     if (!groupData) return;
 
     const activeMatch = groupData.activeMatch;
 
-    // 1. Convidados entram assim que o coordenador publicar a sala
     if (
       activeMatch &&
       activeMatch.status === 'playing' &&
@@ -278,7 +288,6 @@ export function GroupModal({
       return;
     }
 
-    // 2. Se não há partida ativa e 2+ pessoas deram Pronto, o 1º pronto inicia o 3, 2, 1
     if (!activeMatch && readyMembers.length >= 2) {
       const electedLeaderUid = readyMembers[0].uid;
       if (electedLeaderUid === myUid) {
@@ -288,7 +297,6 @@ export function GroupModal({
       return;
     }
 
-    // 3. Se alguém cancelou o Pronto na contagem e sobrou menos de 2, cancela a contagem
     if (
       activeMatch &&
       activeMatch.status === 'countdown' &&
@@ -383,6 +391,15 @@ export function GroupModal({
     const interval = setInterval(tick, 120);
     return () => clearInterval(interval);
   }, [groupData, myUid, startOnlineHostMatch, onClose]);
+
+  const toggleCreateRuleFlag = (key: (typeof RULE_TOGGLES)[number]['key']) => {
+    soundFX.play('click');
+    setCreateRules((prev) => ({
+      ...prev,
+      preset: 'custom',
+      [key]: !prev[key],
+    }));
+  };
 
   const handleOpenGroupByCode = async (codeToJoin: string) => {
     const clean = codeToJoin.trim().toUpperCase();
@@ -495,6 +512,17 @@ export function GroupModal({
       ...groupData.rules,
       preset: 'custom',
       [key]: !groupData.rules[key],
+    };
+    updateGroupSettings(groupData.code, { rules: updatedRules }).catch(() => {});
+  };
+
+  const handleUpdateGroupMaxDraw = (limit: number) => {
+    if (!groupData || groupData.activeMatch) return;
+    soundFX.play('click');
+    const updatedRules: GameRules = {
+      ...groupData.rules,
+      preset: 'custom',
+      maxDrawLimit: limit,
     };
     updateGroupSettings(groupData.code, { rules: updatedRules }).catch(() => {});
   };
@@ -706,6 +734,18 @@ export function GroupModal({
                     <strong className="text-kpixel-orange">3, 2, 1</strong>!
                   </p>
 
+                  {/* Resumo das regras ativas nesta partida (editáveis abaixo) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {summarizeRules(groupData.rules).map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2.5 py-1 rounded-lg bg-kpixel-bg border border-white/10 text-[11px] font-display font-semibold text-zinc-300"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+
                   {/* Lista de membros do grupo e status de Pronto */}
                   <div className="space-y-2">
                     <div className="text-xs font-display uppercase tracking-wider text-zinc-400 flex items-center justify-between">
@@ -775,7 +815,7 @@ export function GroupModal({
                     </div>
                   </div>
 
-                  {/* Configurações & Regras do Grupo */}
+                  {/* Configurações & Regras Editáveis a Qualquer Hora */}
                   <div className="rounded-2xl bg-kpixel-bg border border-kpixel-border overflow-hidden">
                     <button
                       type="button"
@@ -787,7 +827,12 @@ export function GroupModal({
                     >
                       <span className="flex items-center gap-2">
                         <SlidersHorizontal className="w-4 h-4 text-kpixel-orange" />
-                        REGRAS & MESA DO GRUPO
+                        EDITAR REGRAS & MESA DA PRÓXIMA PARTIDA
+                        {groupData.rules.preset === 'custom' && (
+                          <span className="px-2 py-0.5 rounded-full bg-kpixel-orange/20 text-kpixel-orange text-[10px]">
+                            PERSONALIZADO
+                          </span>
+                        )}
                       </span>
                       {showGroupRules ? (
                         <ChevronUp className="w-4 h-4" />
@@ -842,6 +887,70 @@ export function GroupModal({
                               />
                             </label>
                           ))}
+
+                          {groupData.rules.drawUntilPlayable && (
+                            <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+                              <span className="text-xs text-zinc-300 font-display font-semibold">
+                                Limite máximo de compras seguidas
+                              </span>
+                              <select
+                                disabled={Boolean(groupData.activeMatch)}
+                                value={groupData.rules.maxDrawLimit}
+                                onChange={(e) => handleUpdateGroupMaxDraw(Number(e.target.value))}
+                                className="px-2.5 py-1.5 rounded-lg bg-kpixel-surface border border-kpixel-border text-xs text-white"
+                              >
+                                {[3, 5, 8, 12].map((n) => (
+                                  <option key={n} value={n}>
+                                    {n} cartas
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-display uppercase tracking-wider text-zinc-400">
+                              Ambiente da Mesa
+                            </label>
+                            <select
+                              disabled={Boolean(groupData.activeMatch)}
+                              value={groupData.tableTheme}
+                              onChange={(e) => {
+                                soundFX.play('click');
+                                updateGroupSettings(groupData.code, {
+                                  tableTheme: e.target.value as TableTheme,
+                                }).catch(() => {});
+                              }}
+                              className="w-full px-3 py-2 rounded-xl bg-kpixel-surface border border-kpixel-border text-xs text-white"
+                            >
+                              <option value="kpixel_studio">Estúdio K-Pixel</option>
+                              <option value="classic_pub">Pub Clássico</option>
+                              <option value="neon_arena">Neon Arena</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-display uppercase tracking-wider text-zinc-400">
+                              Nível dos Bots (se ativados)
+                            </label>
+                            <select
+                              disabled={Boolean(groupData.activeMatch)}
+                              value={groupData.botDifficulty}
+                              onChange={(e) => {
+                                soundFX.play('click');
+                                updateGroupSettings(groupData.code, {
+                                  botDifficulty: e.target.value as BotDifficulty,
+                                }).catch(() => {});
+                              }}
+                              className="w-full px-3 py-2 rounded-xl bg-kpixel-surface border border-kpixel-border text-xs text-white"
+                            >
+                              <option value="casual">Casual</option>
+                              <option value="strategic">Estratégico</option>
+                              <option value="master">Mestre</option>
+                            </select>
+                          </div>
                         </div>
 
                         <label className="flex items-center justify-between pt-2 border-t border-white/10 cursor-pointer">
@@ -1144,9 +1253,16 @@ export function GroupModal({
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
-                      Preset Inicial de Regras
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-display uppercase tracking-wider text-zinc-400">
+                        Regras Iniciais (editáveis a qualquer hora)
+                      </label>
+                      {createRules.preset === 'custom' && (
+                        <span className="px-2 py-0.5 rounded-full bg-kpixel-orange/20 text-kpixel-orange font-display font-bold text-[10px]">
+                          PERSONALIZADO
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
@@ -1161,16 +1277,87 @@ export function GroupModal({
                             soundFX.play('click');
                             setCreateRules(RULE_PRESETS[key]);
                           }}
-                          className={`py-2.5 rounded-xl font-display font-bold text-xs uppercase border ${
+                          className={`py-2.5 rounded-xl font-display font-bold text-xs uppercase border transition-colors ${
                             createRules.preset === key
                               ? 'bg-kpixel-orange text-black border-kpixel-orange'
-                              : 'bg-kpixel-bg text-zinc-300 border-kpixel-border'
+                              : 'bg-kpixel-bg text-zinc-300 border-kpixel-border hover:border-white/25'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  {/* Personalização individual das regras já na criação */}
+                  <div className="rounded-2xl bg-kpixel-bg border border-kpixel-border overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.play('click');
+                        setShowCreateCustomRules((v) => !v);
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between text-xs font-display font-bold text-zinc-200 hover:text-kpixel-orange transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <SlidersHorizontal className="w-4 h-4 text-kpixel-orange" />
+                        PERSONALIZAR REGRAS DA PARTIDA
+                      </span>
+                      {showCreateCustomRules ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {showCreateCustomRules && (
+                      <div className="px-4 pb-4 pt-1 space-y-2 border-t border-white/10">
+                        {RULE_TOGGLES.map((item) => (
+                          <label
+                            key={item.key}
+                            className="flex items-center justify-between gap-3 py-1.5 cursor-pointer"
+                          >
+                            <div>
+                              <div className="text-xs font-display font-bold text-zinc-100">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-zinc-400">{item.desc}</div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(createRules[item.key])}
+                              onChange={() => toggleCreateRuleFlag(item.key)}
+                              className="w-4 h-4 accent-kpixel-orange shrink-0"
+                            />
+                          </label>
+                        ))}
+
+                        {createRules.drawUntilPlayable && (
+                          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+                            <span className="text-xs text-zinc-300 font-display font-semibold">
+                              Limite máximo de compras seguidas
+                            </span>
+                            <select
+                              value={createRules.maxDrawLimit}
+                              onChange={(e) =>
+                                setCreateRules((prev) => ({
+                                  ...prev,
+                                  preset: 'custom',
+                                  maxDrawLimit: Number(e.target.value),
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-kpixel-surface border border-kpixel-border text-xs text-white"
+                            >
+                              {[3, 5, 8, 12].map((n) => (
+                                <option key={n} value={n}>
+                                  {n} cartas
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
